@@ -6,7 +6,7 @@ labels: bug
 assignees: ""
 ---
 
-This issue will be public. Read the [CoreGuard Privacy Policy](https://8kgchymjf6-lgtm.github.io/coreguard-website/privacy.html) before sharing diagnostics or other information.
+This issue will be public. Read the [CoreGuard Privacy Policy](https://mlundev.github.io/coreguard-website/privacy.html) before sharing diagnostics or other information.
 
 ## Description
 
@@ -31,7 +31,7 @@ Describe the issue.
 
 ## Additional information
 
-Report vulnerabilities through [private security reporting](https://github.com/8kgchymjf6-lgtm/coreguard/security/advisories/new).
+Report vulnerabilities through [private security reporting](https://github.com/mlundev/coreguard/security/advisories/new).
 
 Review all diagnostic information before posting.
 
