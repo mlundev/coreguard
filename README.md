@@ -1,4 +1,4 @@
-<p align="center"><img src="https://8kgchymjf6-lgtm.github.io/coreguard-website/assets/images/coreguard-brand.png" width="96" alt="CoreGuard logo"></p>
+<p align="center"><img src="https://mlundev.github.io/coreguard-website/assets/images/coreguard-brand.png" width="96" alt="CoreGuard logo"></p>
 
 # CoreGuard
 
@@ -6,11 +6,11 @@
 
 Native, free and open-source Bitcoin Core and Tor monitoring for macOS. Local, read-only monitoring without advertising, subscriptions or telemetry.
 
-[![macOS checks](https://github.com/8kgchymjf6-lgtm/coreguard/actions/workflows/macos.yml/badge.svg?branch=main)](https://github.com/8kgchymjf6-lgtm/coreguard/actions/workflows/macos.yml) · [MIT License](LICENSE) · [v1.0.1](https://github.com/8kgchymjf6-lgtm/coreguard/releases/tag/v1.0.1) · macOS 14+ · Apple Silicon
+[![macOS checks](https://github.com/mlundev/coreguard/actions/workflows/macos.yml/badge.svg?branch=main)](https://github.com/mlundev/coreguard/actions/workflows/macos.yml) · [MIT License](LICENSE) · [v1.0.1](https://github.com/mlundev/coreguard/releases/tag/v1.0.1) · macOS 14+ · Apple Silicon
 
-[Download](https://github.com/8kgchymjf6-lgtm/coreguard/releases/tag/v1.0.1) · [Website](https://8kgchymjf6-lgtm.github.io/coreguard-website/) · [Getting started](https://8kgchymjf6-lgtm.github.io/coreguard-website/getting-started.html) · [Support](https://8kgchymjf6-lgtm.github.io/coreguard-website/support.html)
+[Download](https://github.com/mlundev/coreguard/releases/tag/v1.0.1) · [Website](https://mlundev.github.io/coreguard-website/) · [Getting started](https://mlundev.github.io/coreguard-website/getting-started.html) · [Support](https://mlundev.github.io/coreguard-website/support.html)
 
-<p align="center"><img src="https://8kgchymjf6-lgtm.github.io/coreguard-website/assets/images/screenshots/01-dashboard.png" width="720" alt="CoreGuard dashboard showing Bitcoin Core node status"></p>
+<p align="center"><img src="https://mlundev.github.io/coreguard-website/assets/images/screenshots/01-dashboard.png" width="720" alt="CoreGuard dashboard showing Bitcoin Core node status"></p>
 
 ## Features
 
@@ -27,11 +27,11 @@ Apple Silicon (arm64), macOS 14 or later, and a compatible local Bitcoin Core no
 
 ## Download
 
-[CoreGuard 1.0.1 (Build 17)](https://github.com/8kgchymjf6-lgtm/coreguard/releases/tag/v1.0.1) is available free of charge under the MIT License.
+[CoreGuard 1.0.1 (Build 17)](https://github.com/mlundev/coreguard/releases/tag/v1.0.1) is available free of charge under the MIT License.
 
 Download the arm64 ZIP, verify its SHA-256 checksum against SHA256SUMS.txt, extract it and move CoreGuard.app to Applications. The current release is ad hoc signed, not Apple-notarized; Gatekeeper may prevent it from opening. Do not disable system-wide security protections. Building from source is also supported.
 
-[Official website](https://8kgchymjf6-lgtm.github.io/coreguard-website/) · [Community support](https://github.com/8kgchymjf6-lgtm/coreguard/issues)
+[Official website](https://mlundev.github.io/coreguard-website/) · [Community support](https://github.com/mlundev/coreguard/issues)
 
 ## Connect to a node
 

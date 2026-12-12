@@ -4,7 +4,7 @@
 
 Do not disclose exploitable vulnerabilities in public issues.
 
-Use [GitHub Private Vulnerability Reporting](https://github.com/8kgchymjf6-lgtm/coreguard/security/advisories/new) to report security vulnerabilities privately.
+Use [GitHub Private Vulnerability Reporting](https://github.com/mlundev/coreguard/security/advisories/new) to report security vulnerabilities privately.
 
 Never include authentication cookies, wallet credentials,
 private keys, seed phrases or unnecessary personal data.
