@@ -50,7 +50,7 @@ jobs:
             Sources/*.swift -o "$RUNNER_TEMP/CoreGuard.sil"
           test -s "$RUNNER_TEMP/CoreGuard.sil"
       - name: Analyze Swift
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4
         with:
           output: ${{ runner.temp }}/swift-codeql-results
           upload: ${{ github.event_name == 'pull_request' && 'never' || 'always' }}
@@ -79,7 +79,7 @@ jobs:
           languages: actions
           build-mode: none
       - name: Analyze workflows
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4
         with:
           upload: ${{ github.event_name == 'pull_request' && 'never' || 'always' }}
           upload-database: false
