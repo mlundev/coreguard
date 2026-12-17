@@ -1,6 +1,6 @@
 import AppKit
+import Observation
 import ServiceManagement
-import SwiftUI
 import UserNotifications
 
 enum CoreGuardPreferencesTab: Hashable {
@@ -8,24 +8,25 @@ enum CoreGuardPreferencesTab: Hashable {
 }
 
 @MainActor
-final class CoreGuardSettingsModel: ObservableObject {
-    @Published private(set) var profiles: [CoreGuardNodeProfile]
-    @Published private(set) var selectedProfileID: UUID
-    @Published private(set) var hasDataDirectoryAccess = false
-    @Published private(set) var folderError: String?
-    @Published private(set) var error: String?
-    @Published private(set) var launchError: String?
-    @Published private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
-    @Published private(set) var menuBarDisplay = CoreGuardMenuBarDisplay.load()
-    @Published private(set) var notificationPermission: NotificationPermission?
-    @Published private(set) var notificationPreferences = CoreGuardNotificationPreferences.load()
-    @Published var profileName = ""
-    @Published var preferencesTab = CoreGuardPreferencesTab.general
-    @Published var network = BitcoinCoreNetwork.mainnet
-    @Published var rpcPort = ""
-    @Published var torPort = ""
-    var onSave: (() -> Void)?
-    var onPreferencesChanged: (() -> Void)?
+@Observable
+final class CoreGuardSettingsModel {
+    private(set) var profiles: [CoreGuardNodeProfile]
+    private(set) var selectedProfileID: UUID
+    private(set) var hasDataDirectoryAccess = false
+    private(set) var folderError: String?
+    private(set) var error: String?
+    private(set) var launchError: String?
+    private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
+    private(set) var menuBarDisplay = CoreGuardMenuBarDisplay.load()
+    private(set) var notificationPermission: NotificationPermission?
+    private(set) var notificationPreferences = CoreGuardNotificationPreferences.load()
+    var profileName = ""
+    var preferencesTab = CoreGuardPreferencesTab.general
+    var network = BitcoinCoreNetwork.mainnet
+    var rpcPort = ""
+    var torPort = ""
+    @ObservationIgnored var onSave: (() -> Void)?
+    @ObservationIgnored var onPreferencesChanged: (() -> Void)?
 
     private var scopedDataDirectory: URL?
     private var scopedTorCookie: URL?
@@ -104,6 +105,11 @@ final class CoreGuardSettingsModel: ObservableObject {
         )
     }
 
+    isolated deinit {
+        scopedDataDirectory?.stopAccessingSecurityScopedResource()
+        scopedTorCookie?.stopAccessingSecurityScopedResource()
+    }
+
     init() {
         let state = CoreGuardNodeProfileStore.load()
         profiles = state.profiles
@@ -131,15 +137,8 @@ final class CoreGuardSettingsModel: ObservableObject {
         }
     }
 
-    func setNotificationPreference(
-        _ keyPath: WritableKeyPath<CoreGuardNotificationPreferences, Bool>, to value: Bool
-    ) {
-        notificationPreferences[keyPath: keyPath] = value
-        notificationPreferences.save()
-    }
-
-    func setNotificationPreference(
-        _ keyPath: WritableKeyPath<CoreGuardNotificationPreferences, Int>, to value: Int
+    func setNotificationPreference<Value>(
+        _ keyPath: WritableKeyPath<CoreGuardNotificationPreferences, Value>, to value: Value
     ) {
         notificationPreferences[keyPath: keyPath] = value
         notificationPreferences.save()

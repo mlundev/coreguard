@@ -1,10 +1,9 @@
 import AppKit
-import Combine
 import SwiftUI
 
 struct CoreGuardPreferences: View {
-    @ObservedObject var settings: CoreGuardSettingsModel
-    @ObservedObject var node: NodeMonitor
+    @Bindable var settings: CoreGuardSettingsModel
+    let node: NodeMonitor
     let onTorTest: () -> Void
     var body: some View {
         TabView(
@@ -375,7 +374,7 @@ struct CoreGuardPreferences: View {
                     expandedSettings {
                         if settings.notificationPreferences.syncStalled {
                             Stepper(
-                                value: notificationIntBinding(\.syncStallMinutes), in: 15...360,
+                                value: notificationBinding(\.syncStallMinutes), in: 15...360,
                                 step: 15
                             ) {
                                 Text(
@@ -390,7 +389,7 @@ struct CoreGuardPreferences: View {
                                 "Too few peers", isOn: notificationBinding(\.peerWarningsEnabled))
                             if settings.notificationPreferences.peerWarningsEnabled {
                                 Stepper(
-                                    value: notificationIntBinding(\.peerWarningThreshold),
+                                    value: notificationBinding(\.peerWarningThreshold),
                                     in: 1...50
                                 ) {
                                     Text(
@@ -425,10 +424,12 @@ struct CoreGuardPreferences: View {
         .task(id: node.notificationTestStatus) {
             await settings.refreshNotificationPermission()
         }
-        .onReceive(
-            NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
-        ) { _ in
-            Task { await settings.refreshNotificationPermission() }
+        .task {
+            for await _ in NotificationCenter.default.notifications(
+                named: NSApplication.didBecomeActiveNotification
+            ).map({ _ in () }) {
+                await settings.refreshNotificationPermission()
+            }
         }
     }
 
@@ -588,22 +589,13 @@ struct CoreGuardPreferences: View {
         settings.removeSelectedProfile()
     }
 
-    private func notificationIntBinding(
-        _ keyPath: WritableKeyPath<CoreGuardNotificationPreferences, Int>
-    ) -> Binding<Int> {
-        Binding(
-            get: { settings.notificationPreferences[keyPath: keyPath] },
-            set: { settings.setNotificationPreference(keyPath, to: $0) }
-        )
-    }
-
     private func hourPicker(
         _ title: String,
         keyPath: WritableKeyPath<CoreGuardNotificationPreferences, Int>
     ) -> some View {
         Picker(
             title,
-            selection: notificationIntBinding(keyPath)
+            selection: notificationBinding(keyPath)
         ) {
             ForEach(0..<24, id: \.self) { hour in
                 Text(String(format: "%02d:00", hour)).tag(hour)
@@ -612,9 +604,9 @@ struct CoreGuardPreferences: View {
         .accessibilityIdentifier("coreguard.settings.notifications.\(title)")
     }
 
-    private func notificationBinding(
-        _ keyPath: WritableKeyPath<CoreGuardNotificationPreferences, Bool>
-    ) -> Binding<Bool> {
+    private func notificationBinding<Value>(
+        _ keyPath: WritableKeyPath<CoreGuardNotificationPreferences, Value>
+    ) -> Binding<Value> {
         Binding(
             get: { settings.notificationPreferences[keyPath: keyPath] },
             set: { settings.setNotificationPreference(keyPath, to: $0) }

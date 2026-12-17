@@ -34,14 +34,8 @@ struct BitcoinCoreRPC: Sendable {
     let port: Int
     var load: Load = BitcoinCoreRPC.loadResponse
 
-    func credentials() throws -> String {
-        guard (try? cookieURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
-            let handle = try? FileHandle(forReadingFrom: cookieURL)
-        else {
-            throw Failure.cookieUnreadable
-        }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: 513), data.count <= 512,
+    func credentials() throws(Failure) -> String {
+        guard let data = try? CookieFile.read(cookieURL, limit: 513), data.count <= 512,
             let text = String(data: data, encoding: .utf8)
         else { throw Failure.cookieUnreadable }
 
@@ -59,7 +53,7 @@ struct BitcoinCoreRPC: Sendable {
     private func call(
         _ method: Method, credentials: String, host: String, tryIPv6: Bool
     ) async -> Result<Data, Failure> {
-        guard (1...65535).contains(port),
+        guard !Task.isCancelled, (1...65535).contains(port),
             let url = URL(string: "http://\(host):\(port)/")
         else { return .failure(.unavailable) }
 
@@ -73,6 +67,7 @@ struct BitcoinCoreRPC: Sendable {
             Request(method: method.rawValue, id: method.rawValue))
         do {
             let (data, response) = try await load(request)
+            guard !Task.isCancelled else { return .failure(.unavailable) }
             guard let response = response as? HTTPURLResponse else {
                 return .failure(.invalidResponse)
             }
@@ -88,9 +83,11 @@ struct BitcoinCoreRPC: Sendable {
             if let error = body["error"] as? [String: Any] {
                 return .failure(error["code"] as? Int == -28 ? .warmingUp : .unavailable)
             }
-            guard response.statusCode == 200, let result = body["result"],
+            guard response.statusCode == 200, body["error"] == nil || body["error"] is NSNull,
+                let result = body["result"],
+                method == .peers ? result is [[String: Any]] : result is [String: Any],
                 let encoded = try? JSONSerialization.data(
-                    withJSONObject: result, options: [.fragmentsAllowed])
+                    withJSONObject: result)
             else { return .failure(.invalidResponse) }
             return .success(encoded)
         } catch let error as URLError where tryIPv6 && error.code == .cannotConnectToHost {
@@ -120,6 +117,9 @@ struct BitcoinCoreRPC: Sendable {
             kCFNetworkProxiesProxyAutoDiscoveryEnable as String: 0,
         ]
         configuration.httpShouldSetCookies = false
+        configuration.httpCookieStorage = nil
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.urlCredentialStorage = nil
         configuration.timeoutIntervalForResource = 6
         return URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
@@ -127,10 +127,14 @@ struct BitcoinCoreRPC: Sendable {
 
     private static let loadResponse: Load = { request in
         let (bytes, response) = try await session.bytes(for: request)
+        defer { bytes.task.cancel() }
         if response.expectedContentLength > maximumResponseBytes {
             throw Failure.responseTooLarge
         }
         var data = Data()
+        if response.expectedContentLength > 0 {
+            data.reserveCapacity(min(Int(response.expectedContentLength), 256 * 1_024))
+        }
         for try await byte in bytes {
             guard data.count < maximumResponseBytes else { throw Failure.responseTooLarge }
             data.append(byte)

@@ -64,8 +64,8 @@ private struct DashboardMetric: View {
 }
 
 struct CoreGuardDashboard: View {
-    @ObservedObject var node: NodeMonitor
-    @ObservedObject var settings: CoreGuardSettingsModel
+    let node: NodeMonitor
+    let settings: CoreGuardSettingsModel
     @State private var showActions = false
     let onRefresh: () -> Void
     let onConnect: () -> Void
@@ -759,7 +759,7 @@ struct CoreGuardDashboard: View {
 
     private func formattedBytes(_ bytes: Int?) -> String {
         guard let bytes, bytes >= 0 else { return "—" }
-        return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+        return Int64(bytes).formatted(.byteCount(style: .file))
     }
 
     private var peerSummaryHelp: String {

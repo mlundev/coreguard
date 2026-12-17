@@ -9,9 +9,9 @@ OUTPUT_APP="${COREGUARD_BUILD_OUTPUT:-$PROJECT_DIR/build/CoreGuard.app}"
 OUTPUT_EXPLICIT="false"
 SIGNING_IDENTITY="${COREGUARD_CODESIGN_IDENTITY:--}"
 TARGET_TRIPLE="arm64-apple-macos14.0"
-SIGNING_FLAGS=(--force --sign "$SIGNING_IDENTITY")
+SIGNING_FLAGS=(--force --sign "$SIGNING_IDENTITY" --options runtime)
 if [[ "$SIGNING_IDENTITY" != "-" ]]; then
-    SIGNING_FLAGS+=(--options runtime --timestamp)
+    SIGNING_FLAGS+=(--timestamp)
 fi
 
 while (($#)); do
@@ -53,21 +53,35 @@ fi
 
 BUILD_DIR="$(/usr/bin/mktemp -d /private/tmp/coreguard-build.XXXXXX)"
 STAGED_APP="$BUILD_DIR/CoreGuard.app"
-NEXT_APP="$INSTALL_DIR/.CoreGuard.app.new.$$"
-BACKUP_APP="$INSTALL_DIR/.CoreGuard.app.previous.$$"
-NEXT_OUTPUT="$OUTPUT_APP.new.$$"
-BACKUP_OUTPUT="$OUTPUT_APP.previous.$$"
+PUBLISH_DIR=""
+DESTINATION="$OUTPUT_APP"
+if [[ "$MODE" == "install" ]]; then DESTINATION="$TARGET_APP"; fi
 
 cleanup() {
-    if [[ -e "$BACKUP_APP" && ! -e "$TARGET_APP" ]]; then
-        /bin/mv "$BACKUP_APP" "$TARGET_APP"
+    /bin/rm -rf "$BUILD_DIR"
+    if [[ -n "$PUBLISH_DIR" ]]; then
+        if [[ -e "$PUBLISH_DIR/previous.app" ]]; then
+            if [[ -e "$DESTINATION" ]] || ! /bin/mv "$PUBLISH_DIR/previous.app" "$DESTINATION"; then
+                echo "Previous app retained at $PUBLISH_DIR/previous.app" >&2
+                return 1
+            fi
+        fi
+        /bin/rm -rf "$PUBLISH_DIR"
     fi
-    if [[ -e "$BACKUP_OUTPUT" && ! -e "$OUTPUT_APP" ]]; then
-        /bin/mv "$BACKUP_OUTPUT" "$OUTPUT_APP"
-    fi
-    /bin/rm -rf "$BUILD_DIR" "$NEXT_APP" "$NEXT_OUTPUT"
 }
 trap cleanup EXIT
+
+if [[ "$DESTINATION" != *.app || -L "$DESTINATION" ]]; then
+    echo "Expected a .app destination without a final symlink." >&2
+    exit 2
+fi
+if [[ -e "$DESTINATION" ]]; then
+    BUNDLE_ID="$(/usr/bin/plutil -extract CFBundleIdentifier raw "$DESTINATION/Contents/Info.plist" 2>/dev/null || true)"
+    if [[ "$BUNDLE_ID" != "dk.coreguard.app" ]]; then
+        echo "Refusing to replace a non-CoreGuard destination." >&2
+        exit 2
+    fi
+fi
 
 /bin/mkdir -p "$STAGED_APP/Contents/MacOS" "$STAGED_APP/Contents/Resources"
 
@@ -88,7 +102,7 @@ if [[ ${#SOURCE_FILES[@]} -eq 0 ]]; then
 fi
 
 /usr/bin/xcrun swiftc \
-    -swift-version 6 \
+    -swift-version 6 -strict-concurrency=complete -warnings-as-errors \
     -parse-as-library \
     -target "$TARGET_TRIPLE" \
     -O \
@@ -113,41 +127,18 @@ done
     "$STAGED_APP"
 /usr/bin/codesign --verify --deep --strict "$STAGED_APP"
 
-if [[ "$MODE" == "build" ]]; then
-    /bin/mkdir -p "$(/usr/bin/dirname "$OUTPUT_APP")"
-    /usr/bin/ditto "$STAGED_APP" "$NEXT_OUTPUT"
-    /usr/bin/codesign --verify --deep --strict "$NEXT_OUTPUT"
-    if [[ -e "$OUTPUT_APP" ]]; then
-        /bin/mv "$OUTPUT_APP" "$BACKUP_OUTPUT"
-    fi
-    if ! /bin/mv "$NEXT_OUTPUT" "$OUTPUT_APP"; then
-        if [[ -e "$BACKUP_OUTPUT" ]]; then /bin/mv "$BACKUP_OUTPUT" "$OUTPUT_APP"; fi
-        echo "Could not publish the built app; the previous output was restored." >&2
-        exit 1
-    fi
-    /bin/rm -rf "$BACKUP_OUTPUT"
-    echo "CoreGuard built at: $OUTPUT_APP"
-    exit 0
+PARENT="$(/usr/bin/dirname "$DESTINATION")"
+/bin/mkdir -p "$PARENT"
+PUBLISH_DIR="$(/usr/bin/mktemp -d "$PARENT/.coreguard-publish.XXXXXX")"
+/usr/bin/ditto "$STAGED_APP" "$PUBLISH_DIR/CoreGuard.app"
+/usr/bin/codesign --verify --deep --strict "$PUBLISH_DIR/CoreGuard.app"
+if [[ -e "$DESTINATION" ]]; then
+    /bin/mv "$DESTINATION" "$PUBLISH_DIR/previous.app"
 fi
-
-/usr/bin/ditto "$STAGED_APP" "$NEXT_APP"
-/usr/bin/codesign --verify --deep --strict "$NEXT_APP"
-
-if [[ -e "$TARGET_APP" ]]; then
-    /bin/mv "$TARGET_APP" "$BACKUP_APP"
-fi
-if ! /bin/mv "$NEXT_APP" "$TARGET_APP"; then
-    if [[ -e "$BACKUP_APP" ]]; then /bin/mv "$BACKUP_APP" "$TARGET_APP"; fi
-    echo "Could not install the new app; the previous app was restored." >&2
+/bin/mv "$PUBLISH_DIR/CoreGuard.app" "$DESTINATION"
+if ! /usr/bin/codesign --verify --deep --strict "$DESTINATION"; then
+    /bin/mv "$DESTINATION" "$PUBLISH_DIR/rejected.app"
     exit 1
 fi
-if ! /usr/bin/codesign --verify --deep --strict "$TARGET_APP"; then
-    /bin/rm -rf "$TARGET_APP"
-    if [[ -e "$BACKUP_APP" ]]; then /bin/mv "$BACKUP_APP" "$TARGET_APP"; fi
-    echo "The installed app failed signature verification; the previous app was restored." >&2
-    exit 1
-fi
-/bin/rm -rf "$BACKUP_APP"
-
-echo "CoreGuard built and installed at: $TARGET_APP"
-echo "If CoreGuard was already open, quit and reopen it to load the new version."
+/bin/rm -rf "$PUBLISH_DIR/previous.app"
+echo "CoreGuard built at: $DESTINATION"

@@ -36,6 +36,7 @@ enum CoreGuardTorLiveIntegrationTests {
             throw LiveTorTestFailure.logSetup
         }
         let logHandle = try FileHandle(forWritingTo: logFile)
+        defer { try? logHandle.close() }
         tor.executableURL = URL(fileURLWithPath: torBinary)
         tor.arguments = ["-f", torrc.path]
         tor.standardInput = FileHandle.nullDevice
@@ -50,9 +51,9 @@ enum CoreGuardTorLiveIntegrationTests {
             }
         }
 
-        let deadline = Date().addingTimeInterval(15)
+        let deadline = ContinuousClock.now + .seconds(15)
         var connection: TorControlConnection?
-        while Date() < deadline, tor.isRunning {
+        while ContinuousClock.now < deadline, tor.isRunning {
             if let candidate = try? TorControlConnection(host: "127.0.0.1", port: controlPort),
                 candidate.authenticate(cookieFilePath: cookieFile.path)
             {

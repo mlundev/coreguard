@@ -38,6 +38,27 @@ enum CoreGuardTorControlIntegrationTests {
             "The subscribed STREAM event source address was not recorded"
         )
 
+        let framing = try TorControlConnection(host: "127.0.0.1", port: server.port)
+        precondition(framing.authenticate(cookieFilePath: cookieURL.path))
+        let framed = try framing.getInfo("test-framing")
+        precondition(framed.dataLines == [".escaped"])
+        let event = try framing.readNextEventLine()
+        precondition(event == "650 STREAM 99 CLOSED 0 example:1")
+        for (command, expected) in [
+            ("version\r\nQUIT", "invalidCommand"), ("test-mixed-codes", "invalidReply"),
+            ("test-long-line", "replyTooLarge"),
+        ] {
+            let client = try TorControlConnection(host: "127.0.0.1", port: server.port)
+            precondition(client.authenticate(cookieFilePath: cookieURL.path))
+            do {
+                _ = try client.getInfo(command)
+                preconditionFailure("Accepted invalid framing")
+            } catch {
+                precondition(String(describing: error) == expected)
+            }
+        }
+        print("CoreGuard ControlPort reply framing checks passed.")
+
         let inspector = CoreGuardTorPeerInspector(settings: settings)
         precondition(inspector.inspect(for: nil).status == .notConfigured)
 
@@ -246,6 +267,7 @@ enum CoreGuardTorControlIntegrationTests {
         let otherCookie = directory.appendingPathComponent("other-cookie")
         try cookie.write(to: otherCookie)
         precondition(cookieStatus(otherCookie.path) == .authenticationFailed)
+        precondition(server.waitForDeclinedChallenge())
         precondition(server.failure == nil, server.failure ?? "Unexpected control-port failure")
 
         monitor.stop()

@@ -111,7 +111,9 @@ struct CoreGuardNotificationHistoryStore {
     }
 
     mutating func append(_ messages: [String], date: Date) {
-        let events = messages.map { CoreGuardNotificationHistoryEntry(date: date, message: $0) }
+        let events = messages.prefix(Self.maximumEntries).map {
+            CoreGuardNotificationHistoryEntry(date: date, message: $0)
+        }
         entries = Array((events + entries).prefix(Self.maximumEntries))
         if let data = try? JSONEncoder().encode(entries) {
             defaults.set(data, forKey: key)

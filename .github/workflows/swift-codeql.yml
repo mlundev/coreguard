@@ -5,11 +5,15 @@ on:
     branches: [main]
     paths:
       - 'Sources/**'
+      - 'CoreGuard.entitlements'
+      - 'scripts/**'
       - '.github/workflows/**'
   pull_request:
     branches: [main]
     paths:
       - 'Sources/**'
+      - 'CoreGuard.entitlements'
+      - 'scripts/**'
       - '.github/workflows/**'
   workflow_dispatch:
   schedule:
@@ -21,7 +25,7 @@ permissions:
 
 jobs:
   swift-analysis:
-    # CodeQL 2.27 cannot trace Swift builds with macOS 27 or Xcode 27.
+    # Manual Swift tracing needs a supported host. Xcode 27 only supports build mode none.
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -44,7 +48,7 @@ jobs:
         env:
           DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
         run: |
-          xcrun swiftc -swift-version 6 -parse-as-library -target arm64-apple-macos14.0 \
+          xcrun swiftc -swift-version 6 -strict-concurrency=complete -parse-as-library -target arm64-apple-macos14.0 \
             -Onone -whole-module-optimization -emit-sil \
             -module-cache-path "$RUNNER_TEMP/SwiftModuleCache" \
             Sources/*.swift -o "$RUNNER_TEMP/CoreGuard.sil"

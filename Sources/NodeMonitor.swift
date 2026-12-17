@@ -1,8 +1,9 @@
 import Foundation
-import SwiftUI
+import Observation
 
 @MainActor
-final class NodeMonitor: ObservableObject {
+@Observable
+final class NodeMonitor {
     enum NotificationTestStatus: String {
         case sending = "Sending test notification…"
         case accepted = "macOS accepted the test notification."
@@ -10,50 +11,50 @@ final class NodeMonitor: ObservableObject {
         case failed = "macOS could not schedule the test notification."
     }
 
-    @Published private(set) var notificationTestStatus: NotificationTestStatus?
-    @Published var connected = false
-    @Published var warnings: [String] = []
-    @Published var blockHeight = 0
-    @Published var headers: Int?
-    @Published private(set) var initialBlockDownload: Bool?
-    @Published var syncProgress = 0.0
-    @Published var lastBlockTime: Date?
-    @Published var isSyncStalled = false
-    @Published var peers: Int?
-    @Published var inboundPeers: Int?
-    @Published var outboundPeers: Int?
-    @Published var networkActive: Bool?
-    @Published var chain: String?
-    @Published var coreVersion: String?
-    @Published var pruned: Bool?
-    @Published var pruneHeight: Int?
-    @Published var pruneTargetSizeBytes: Int?
-    @Published var chainSizeOnDiskBytes: Int?
-    @Published var onionReachable: Bool?
-    @Published var onionProxy: String?
-    @Published var socksProxyReady: Bool?
-    @Published var torControlStatus: CoreGuardTorControlStatus = .notConfigured
-    @Published private(set) var torBootstrapProgress: Int?
-    @Published private(set) var torCircuitEstablished: Bool?
-    @Published var peerSummary: CoreGuardPeerSummary?
-    @Published var mempoolTransactions: Int?
-    @Published var mempoolSizeMB: Double?
-    @Published var networkBytesReceived: Int?
-    @Published var networkBytesSent: Int?
-    @Published private(set) var history: [CoreGuardHistorySample]
-    @Published private(set) var notificationHistory: [CoreGuardNotificationHistoryEntry]
-    @Published private(set) var unassignedNotificationHistory: [CoreGuardNotificationHistoryEntry]
-    @Published var connectionIssue: String?
-    @Published private(set) var isRefreshing = false
-    @Published private(set) var isTestingTor = false
-    @Published private(set) var lastTorTest: CoreGuardSnapshot?
-    @Published private(set) var lastTorTestDate: Date?
+    private(set) var notificationTestStatus: NotificationTestStatus?
+    var connected = false
+    var warnings: [String] = []
+    var blockHeight = 0
+    var headers: Int?
+    private(set) var initialBlockDownload: Bool?
+    var syncProgress = 0.0
+    var lastBlockTime: Date?
+    var isSyncStalled = false
+    var peers: Int?
+    var inboundPeers: Int?
+    var outboundPeers: Int?
+    var networkActive: Bool?
+    var chain: String?
+    var coreVersion: String?
+    var pruned: Bool?
+    var pruneHeight: Int?
+    var pruneTargetSizeBytes: Int?
+    var chainSizeOnDiskBytes: Int?
+    var onionReachable: Bool?
+    var onionProxy: String?
+    var socksProxyReady: Bool?
+    var torControlStatus: CoreGuardTorControlStatus = .notConfigured
+    private(set) var torBootstrapProgress: Int?
+    private(set) var torCircuitEstablished: Bool?
+    var peerSummary: CoreGuardPeerSummary?
+    var mempoolTransactions: Int?
+    var mempoolSizeMB: Double?
+    var networkBytesReceived: Int?
+    var networkBytesSent: Int?
+    private(set) var history: [CoreGuardHistorySample]
+    private(set) var notificationHistory: [CoreGuardNotificationHistoryEntry]
+    private(set) var unassignedNotificationHistory: [CoreGuardNotificationHistoryEntry]
+    var connectionIssue: String?
+    private(set) var isRefreshing = false
+    private(set) var isTestingTor = false
+    private(set) var lastTorTest: CoreGuardSnapshot?
+    private(set) var lastTorTestDate: Date?
 
     var canTestTor: Bool { collector != nil }
-    @Published private(set) var lastUpdated: Date?
-    @Published private(set) var lastSuccessfulUpdate: Date?
-    @Published private(set) var retryDelaySeconds: Int?
-    var onSnapshot: (() -> Void)?
+    private(set) var lastUpdated: Date?
+    private(set) var lastSuccessfulUpdate: Date?
+    private(set) var retryDelaySeconds: Int?
+    @ObservationIgnored var onSnapshot: (() -> Void)?
 
     var formattedBlockHeight: String {
         connected || blockHeight > 0
@@ -170,22 +171,23 @@ final class NodeMonitor: ObservableObject {
     }
 
     private var collector: CoreGuardDataCollector?
-    private var refreshTask: Task<Void, Never>?
-    private var generation = 0
+    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var generation = 0
     private let makeRPC: (CoreGuardConfiguration) -> BitcoinCoreRPC
     private let notificationSender: CoreGuardNotificationSender
-    private var refreshTimer: Timer?
-    private var manualRefreshQueued = false
-    private var forcedRefreshQueued = false
-    private var consecutiveFailures = 0
-    private var nextRetryDate: Date?
+    @ObservationIgnored private var pollingTask: Task<Void, Never>?
+    @ObservationIgnored private var manualRefreshQueued = false
+    @ObservationIgnored private var forcedRefreshQueued = false
+    @ObservationIgnored private var consecutiveFailures = 0
+    @ObservationIgnored private var nextRetryDate: Date?
     private let defaults: UserDefaults
-    private var notificationHistoryStore: CoreGuardNotificationHistoryStore
-    private var unassignedNotificationHistoryStore: CoreGuardNotificationHistoryStore
-    private var alertTracker = CoreGuardAlertTracker()
-    private var historyStore: CoreGuardHistoryStore
-    private var lastSyncProgressAt: Date?
-    private var alertDelivery = CoreGuardAlertDelivery()
+    @ObservationIgnored private var notificationHistoryStore: CoreGuardNotificationHistoryStore
+    @ObservationIgnored private var unassignedNotificationHistoryStore:
+        CoreGuardNotificationHistoryStore
+    @ObservationIgnored private var alertTracker = CoreGuardAlertTracker()
+    @ObservationIgnored private var historyStore: CoreGuardHistoryStore
+    @ObservationIgnored private var lastSyncProgressAt: Date?
+    @ObservationIgnored private var alertDelivery = CoreGuardAlertDelivery()
 
     init(
         notificationSender: CoreGuardNotificationSender? = nil,
@@ -205,20 +207,29 @@ final class NodeMonitor: ObservableObject {
         unassignedNotificationHistory = unassignedNotificationHistoryStore.entries
     }
 
+    isolated deinit {
+        pollingTask?.cancel()
+        refreshTask?.cancel()
+        collector?.stopMonitoring()
+    }
+
     func startMonitoring() {
-        guard refreshTimer == nil else { return }
-        let timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh(bypassBackoff: false) }
+        guard pollingTask == nil else { return }
+        pollingTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(5), tolerance: .seconds(1))
+                } catch { return }
+                guard !Task.isCancelled, let self else { return }
+                self.refresh(bypassBackoff: false)
+            }
         }
-        timer.tolerance = 1
-        refreshTimer = timer
-        RunLoop.main.add(timer, forMode: .common)
         refresh()
     }
 
     func stopMonitoring() {
-        refreshTimer?.invalidate()
-        refreshTimer = nil
+        pollingTask?.cancel()
+        pollingTask = nil
         cancelRefresh()
     }
 
@@ -244,16 +255,16 @@ final class NodeMonitor: ObservableObject {
             lastTorTestDate = nil
         }
         guard refreshTask == nil else {
-            manualRefreshQueued = manualRefreshQueued || bypassBackoff
+            manualRefreshQueued = manualRefreshQueued || bypassBackoff || forceTorCheck
             forcedRefreshQueued = forcedRefreshQueued || forceTorCheck
             return
         }
         isRefreshing = true
         let generation = self.generation
-        refreshTask = Task.detached(priority: .utility) { [weak self] in
+        refreshTask = Task(priority: .utility) { [weak self] in
             let snapshot = await collector.collect(forceTorCheck: forceTorCheck)
             guard !Task.isCancelled else { return }
-            await self?.apply(
+            self?.apply(
                 snapshot, generation: generation, completedTorTest: forceTorCheck)
         }
     }

@@ -47,16 +47,19 @@ Use **Settings → Node → Tor integration** to select a ControlPort cookie fil
 
 ## Build and test
 
+The [v1.0.2 development notes](docs/release-notes-v1.0.2.md) describe build 18. The reference toolchain is Xcode 27.3 with Apple Swift 6.4.4 and macOS SDK 27.3. The deployment target remains macOS 14.0 on Apple Silicon. Both build paths use Swift 6 language mode and complete concurrency checking.
+
 The `main` branch contains ongoing development and may include improvements not yet available in the published release. Building from source does not install or replace the running app unless explicitly requested.
 
 ```sh
 ./scripts/build.sh
+./Tests/run-bundle-tests.sh build/CoreGuard.app
 ./Tests/run-tests.sh
 ```
 
-The shell build writes an ad-hoc-signed, sandboxed app to `build/CoreGuard.app`. `--output` changes the destination and `--install` explicitly replaces the installed copy. The package contains the CoreGuard executable, icon, translations, and privacy manifest.
+The shell build writes an ad-hoc-signed, sandboxed app with Hardened Runtime to `build/CoreGuard.app`. `--output` changes the destination and `--install` explicitly replaces the installed copy. The package contains the CoreGuard executable, icon, translations, and privacy manifest.
 
-The full suite uses local mock SOCKS5 and Tor ControlPort listeners. In an environment that blocks listening sockets, use `./Tests/run-tests.sh --rpc-only` and the separate settings, notification, and Tor correlation test scripts. To opt into a live Tor protocol check, run `COREGUARD_RUN_LIVE_TOR=1 ./Tests/run-tor-live-integration-tests.sh`. The separate macOS notification check sends one test notification only when authorization is already enabled.
+The full suite uses local mock SOCKS5 and Tor ControlPort listeners. In an environment that blocks listening sockets, run `./Tests/run-tests.sh --rpc-only`, `./Tests/run-settings-integration-tests.sh --without-listeners`, `./Tests/run-notification-tests.sh`, `./Tests/run-tor-correlation-tests.sh` and `./Tests/run-localization-tests.sh`. These checks omit TCP listener coverage. To opt into a live Tor protocol check, run `COREGUARD_RUN_LIVE_TOR=1 ./Tests/run-tor-live-integration-tests.sh`. The separate macOS notification check sends one test notification only when authorization is already enabled.
 
 ## Node health and history
 
@@ -78,7 +81,7 @@ The dashboard shows inbound and outbound peer totals separately. The Tor proxy c
 
 The dashboard and manual Tor diagnostics report bootstrap progress and circuit establishment when available. Missing diagnostic information is treated as unknown, not as confirmation of a working Tor connection. An established circuit does not independently verify every Bitcoin peer or the public exit IP address.
 
-For live circuit status, CoreGuard connects only to the loopback Tor ControlPort at `127.0.0.1:9051`, authenticates with Tor SAFECOOKIE, confirms that Tor's SOCKS listener matches Bitcoin Core's configured onion proxy, and issues read-only `GETINFO` requests plus a per-connection `SETEVENTS STREAM` subscription. The subscription reports source socket addresses for streams created while CoreGuard is listening; it does not change Tor's configuration. CoreGuard bounds tracked stream mappings to 4,096 and applies a five-second deadline to each control command. CoreGuard reads the configured Tor cookie to compute SAFECOOKIE responses; it does not retain the cookie or send configuration-changing control commands. Tor must expose a local ControlPort with SAFECOOKIE enabled and CoreGuard must be given read access to its cookie. Choose the cookie file or its containing folder and configure the port in **Settings → Node → Tor integration**.
+For live circuit status, CoreGuard connects only to the loopback Tor ControlPort at `127.0.0.1` (default port 9051), authenticates with Tor SAFECOOKIE, confirms that Tor's SOCKS listener matches Bitcoin Core's configured onion proxy, and issues read-only `GETINFO` requests plus a per-connection `SETEVENTS STREAM` subscription. The subscription reports source socket addresses for streams created while CoreGuard is listening; it does not change Tor's configuration. CoreGuard bounds tracked stream mappings to 4,096 and applies a five-second deadline to each control command. CoreGuard reads the configured Tor cookie to compute SAFECOOKIE responses; it does not retain the cookie or send configuration-changing control commands. Tor must expose a local ControlPort with SAFECOOKIE enabled and CoreGuard must be given read access to its cookie. Choose the cookie file or its containing folder and configure the port in **Settings → Node → Tor integration**.
 
 When Bitcoin Core is unavailable, automatic RPC retries back off from 5 seconds up to 60 seconds. A manual Refresh bypasses the delay. The Tor Control row identifies common local ControlPort, authentication, and SOCKS-listener configuration problems separately.
 

@@ -3,6 +3,39 @@ import Foundation
 @main
 enum CoreGuardTorCorrelationTests {
     static func main() {
+        precondition(
+            TorControlConnection.offersSafeCookie(
+                #"250-AUTH METHODS=COOKIE,SAFECOOKIE COOKIEFILE="/tmp/cookie""#))
+        for line in [
+            #"250-AUTH METHODS=COOKIE COOKIEFILE="/tmp/SAFECOOKIE""#,
+            #"250-AUTH METHODS=NOTSAFECOOKIE COOKIEFILE="/tmp/cookie""#,
+            "250-AUTH METHODS=SAFECOOKIE",
+        ] {
+            precondition(!TorControlConnection.offersSafeCookie(line))
+        }
+        let target = "example.onion:8333"
+        let bind = "127.0.0.1:40000"
+        let peer: [String: Any] = [
+            "addr": target, "addrbind": bind, "network": "onion", "inbound": false,
+        ]
+        for circuit in ["0", "00", "-1", "invalid"] {
+            precondition(
+                !CoreGuardTorStream(
+                    id: "1", status: "SUCCEEDED", circuitID: circuit,
+                    target: target, sourceAddress: bind
+                ).hasActiveCircuit)
+        }
+        let summary = CoreGuardPeerSummary.make(
+            peers: [peer, ["inbound": 0]],
+            torStreams: [
+                CoreGuardTorStream(
+                    id: "1", status: "SUCCEEDED", circuitID: "8", target: target,
+                    sourceAddress: bind),
+                CoreGuardTorStream(
+                    id: "2", status: "SUCCEEDED", circuitID: "9", target: target,
+                    sourceAddress: "invalid"),
+            ], proxyByNetwork: ["onion": "127.0.0.1:9050"], torProxy: "127.0.0.1:9050")
+        precondition(summary?.total == 1 && summary?.confirmedTorPeers == 0)
         checkEventParsing()
         checkStreamSourceAttachment()
         checkExactPeerCorrelation()

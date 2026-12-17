@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 struct CoreGuardPeerSummary: Sendable, Equatable {
@@ -17,72 +18,53 @@ struct CoreGuardPeerSummary: Sendable, Equatable {
         torProxy: String?
     ) -> CoreGuardPeerSummary? {
         guard let peers else { return nil }
-        let outboundPeers = peers.filter { ($0["inbound"] as? Bool) == false }
-        let torRoutedPeers = outboundPeers.filter { peer in
-            guard let network = peer["network"] as? String,
-                let torProxy,
-                !torProxy.isEmpty
-            else { return false }
-            return proxyByNetwork[network] == torProxy
-        }
-        guard let torStreams else {
-            return CoreGuardPeerSummary(
-                total: outboundPeers.count,
-                proxyRoutedPeers: torRoutedPeers.count,
-                confirmedTorPeers: nil,
-                peersAwaitingAttribution: torRoutedPeers.count
-            )
+        struct Route: Hashable {
+            let target: String
+            let source: String
         }
 
-        let activeStreamsByTarget = Dictionary(
-            grouping: torStreams.filter(\.hasActiveCircuit), by: \.target)
-        let peerKeys = torRoutedPeers.compactMap { peer -> String? in
-            guard let address = peer["addr"] as? String,
-                let bindAddress = peer["addrbind"] as? String,
-                let normalizedBind = CoreGuardTorPeerInspector.normalizedEndpoint(bindAddress)
-            else { return nil }
-            return "\(address)|\(normalizedBind)"
-        }
-        let peerKeyCounts = Dictionary(grouping: peerKeys, by: { $0 }).mapValues(\.count)
-        var matchedPeerKeys: Set<String> = []
-
-        for peer in torRoutedPeers {
-            guard let address = peer["addr"] as? String, !address.isEmpty else { continue }
-            let targetStreams = activeStreamsByTarget[address] ?? []
-            guard !targetStreams.isEmpty else { continue }
-
-            guard let bindAddress = peer["addrbind"] as? String,
-                let normalizedBind = CoreGuardTorPeerInspector.normalizedEndpoint(bindAddress)
-            else {
-                continue
-            }
-
-            let matchingStreams = targetStreams.filter { stream in
-                guard let sourceAddress = stream.sourceAddress,
-                    let normalizedSource = CoreGuardTorPeerInspector.normalizedEndpoint(
-                        sourceAddress)
-                else { return false }
-                return normalizedSource == normalizedBind
-            }
-
-            let peerKey = "\(address)|\(normalizedBind)"
-            let hasUnattributedTargetStream = targetStreams.contains {
-                $0.sourceAddress == nil
-            }
-            if matchingStreams.count == 1,
-                peerKeyCounts[peerKey] == 1,
-                !hasUnattributedTargetStream
-            {
-                matchedPeerKeys.insert(peerKey)
-            }
+        var outbound = 0
+        var routed = 0
+        var peerCounts: [Route: Int] = [:]
+        for peer in peers {
+            guard let inbound = peer["inbound"] as? NSNumber,
+                CFGetTypeID(inbound) == CFBooleanGetTypeID(), !inbound.boolValue
+            else { continue }
+            outbound += 1
+            guard let network = peer["network"] as? String, let torProxy, !torProxy.isEmpty,
+                proxyByNetwork[network] == torProxy
+            else { continue }
+            routed += 1
+            guard torStreams != nil, let target = peer["addr"] as? String, !target.isEmpty,
+                let source = LoopbackEndpoint(peer["addrbind"] as? String)?.normalized
+            else { continue }
+            peerCounts[Route(target: target, source: source), default: 0] += 1
         }
 
-        let confirmedTorPeers = matchedPeerKeys.count
+        let confirmed = torStreams.map { streams in
+            var ambiguousTargets = Set<String>()
+            var streamCounts: [Route: Int] = [:]
+            for stream in streams where stream.hasActiveCircuit {
+                guard let source = LoopbackEndpoint(stream.sourceAddress)?.normalized else {
+                    ambiguousTargets.insert(stream.target)
+                    continue
+                }
+                let route = Route(target: stream.target, source: source)
+                streamCounts[route, default: 0] += 1
+            }
+            return peerCounts.reduce(into: 0) { count, entry in
+                if entry.value == 1, streamCounts[entry.key] == 1,
+                    !ambiguousTargets.contains(entry.key.target)
+                {
+                    count += 1
+                }
+            }
+        }
         return CoreGuardPeerSummary(
-            total: outboundPeers.count,
-            proxyRoutedPeers: torRoutedPeers.count,
-            confirmedTorPeers: confirmedTorPeers,
-            peersAwaitingAttribution: torRoutedPeers.count - confirmedTorPeers
+            total: outbound,
+            proxyRoutedPeers: routed,
+            confirmedTorPeers: confirmed,
+            peersAwaitingAttribution: routed - (confirmed ?? 0)
         )
     }
 }
