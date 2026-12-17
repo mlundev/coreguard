@@ -18,6 +18,7 @@ permissions:
 jobs:
   build-and-test:
     runs-on: xcode-27
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,6 +26,7 @@ jobs:
       - name: Toolchain versions
         run: |
           xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
           swift --version
           swift format --version
       - name: Check Swift formatting
@@ -35,12 +37,13 @@ jobs:
         run: ./Tests/run-tests.sh
       - name: Build app
         run: ./scripts/build.sh --output "$RUNNER_TEMP/CoreGuard.app"
-      - name: Verify app architecture
-        run: test "$(lipo -archs "$RUNNER_TEMP/CoreGuard.app/Contents/MacOS/CoreGuard")" = arm64
+      - name: Verify signed application
+        run: ./Tests/run-bundle-tests.sh "$RUNNER_TEMP/CoreGuard.app"
 
   live-tor-release-check:
     if: github.event_name == 'workflow_dispatch' && inputs.run_live_tor
     runs-on: xcode-27
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,6 +51,7 @@ jobs:
       - name: Toolchain versions
         run: |
           xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
           swift --version
           swift format --version
       - name: Install Tor

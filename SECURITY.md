@@ -17,6 +17,12 @@ Security-sensitive changes must preserve the application
 sandbox, authentication boundaries and local network
 communication model.
 
+## Local trust boundary
+
+Only point the RPC port at a trusted Bitcoin Core process. The RPC cookie authorizes requests and is sent using HTTP Basic authentication on loopback. A different process listening on that port could receive it. CoreGuard limits its own calls to five read-only methods. This does not limit the authority of the cookie itself.
+
+Select real cookie files. CoreGuard checks the open file descriptor and rejects final symlinks. The Tor controller verifies the reported cookie path and SAFECOOKIE server proof before sending its own proof. Local history can include node warning text. Inspect any information you intend to share.
+
 ## Response
 
 Security reports are handled on a voluntary,

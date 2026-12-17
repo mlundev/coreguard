@@ -1,31 +1,11 @@
 import CryptoKit
 import Darwin
 import Foundation
+import os
 
 enum CoreGuardTorCookie {
     static func read(path: String) throws -> Data {
-        let url = URL(fileURLWithPath: path)
-
-        guard
-            (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
-            let handle = try? FileHandle(forReadingFrom: url)
-        else {
-            throw TorControlError.cookieUnreadable
-        }
-
-        defer { try? handle.close() }
-
-        var data = Data()
-
-        while data.count < 33 {
-            guard let chunk = try handle.read(upToCount: 33 - data.count),
-                !chunk.isEmpty
-            else { break }
-
-            data.append(chunk)
-        }
-
-        return data
+        try CookieFile.read(URL(filePath: path), limit: 33)
     }
 }
 
@@ -66,7 +46,7 @@ struct CoreGuardTorStream: Sendable, Equatable {
     }
 
     var hasActiveCircuit: Bool {
-        status == "SUCCEEDED" && circuitID != "0"
+        status == "SUCCEEDED" && (UInt64(circuitID) ?? 0) > 0
     }
 }
 
@@ -171,7 +151,8 @@ struct CoreGuardTorPeerInspector: Sendable {
             return CoreGuardTorInspection(status: .controlPortUnavailable, streams: nil)
         }
 
-        guard connection.authenticate(cookieFilePath: settings.cookieFilePath) else {
+        guard connection.authenticate(cookieFilePath: settings.cookieFilePath, cookie: cookie)
+        else {
             return CoreGuardTorInspection(status: .authenticationFailed, streams: nil)
         }
 
@@ -264,14 +245,7 @@ struct CoreGuardTorPeerInspector: Sendable {
     }
 
     static func normalizedEndpoint(_ value: String?) -> String? {
-        guard let value,
-            let components = URLComponents(string: "socks5://\(value)"),
-            let host = components.host?.lowercased(),
-            let port = components.port,
-            (1...65535).contains(port),
-            host == "127.0.0.1" || host == "::1"
-        else { return nil }
-        return host == "::1" ? "[::1]:\(port)" : "\(host):\(port)"
+        LoopbackEndpoint(value)?.normalized
     }
 
     fileprivate static func quotedValues(for key: String, in lines: [String]) -> [String] {
@@ -316,14 +290,33 @@ protocol CoreGuardTorStreamEventMonitoring: Sendable {
     func stop()
 }
 
-final class CoreGuardTorStreamEventMonitor: CoreGuardTorStreamEventMonitoring, @unchecked Sendable {
-    let settings: CoreGuardTorControlSettings
+final class CoreGuardTorStreamEventMonitor: CoreGuardTorStreamEventMonitoring {
+    private let worker: StreamWorker
 
-    private let lock = NSLock()
-    private var expectedListener: String?
-    private var generation: UInt64 = 0
-    private var isSubscribed = false
-    private var sourceAddressesByStreamID: [String: String] = [:]
+    init(settings: CoreGuardTorControlSettings) {
+        worker = StreamWorker(settings: settings)
+    }
+
+    deinit { worker.stop() }
+
+    func start(for socksProxy: String?) { worker.start(for: socksProxy) }
+    func stop() { worker.stop() }
+    func sourcesSnapshot() -> [String: String] { worker.sourcesSnapshot() }
+    func subscriptionActiveSnapshot() -> Bool { worker.subscriptionActiveSnapshot() }
+}
+
+// A blocking read may retain the worker until its deadline. Dropping the owner
+// invalidates the generation immediately and prevents the next reconnect.
+private final class StreamWorker: Sendable {
+    private struct State: Sendable {
+        var listener: String?
+        var generation: UInt64 = 0
+        var subscribed = false
+        var sources: [String: String] = [:]
+    }
+
+    private let settings: CoreGuardTorControlSettings
+    private let state = OSAllocatedUnfairLock(initialState: State())
     private static let maximumTrackedStreams = 4_096
 
     init(settings: CoreGuardTorControlSettings) {
@@ -331,48 +324,34 @@ final class CoreGuardTorStreamEventMonitor: CoreGuardTorStreamEventMonitoring, @
     }
 
     func start(for socksProxy: String?) {
-        let listener = CoreGuardTorPeerInspector.normalizedEndpoint(socksProxy)
-
-        lock.lock()
-        guard expectedListener != listener else {
-            lock.unlock()
-            return
+        let listener =
+            settings.cookieFilePath.isEmpty
+            ? nil : CoreGuardTorPeerInspector.normalizedEndpoint(socksProxy)
+        let token = state.withLock { state -> UInt64? in
+            guard listener == nil || !Task.isCancelled, state.listener != listener else {
+                return nil
+            }
+            state = State(listener: listener, generation: state.generation &+ 1)
+            return state.generation
         }
-
-        generation &+= 1
-        let currentGeneration = generation
-        expectedListener = listener
-        isSubscribed = false
-        sourceAddressesByStreamID.removeAll()
-        lock.unlock()
-
-        guard let listener else { return }
-
+        guard let token, let listener else { return }
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            self?.run(listener: listener, generation: currentGeneration)
+            self?.run(listener: listener, generation: token)
         }
     }
 
-    func stop() {
-        start(for: nil)
-    }
+    func stop() { start(for: nil) }
 
     func sourcesSnapshot() -> [String: String] {
-        lock.lock()
-        defer { lock.unlock() }
-        return sourceAddressesByStreamID
+        state.withLock { $0.sources }
     }
 
     func subscriptionActiveSnapshot() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return isSubscribed
+        state.withLock { $0.subscribed }
     }
 
     private func isCurrent(_ token: UInt64) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return generation == token && expectedListener != nil
+        state.withLock { $0.generation == token && $0.listener != nil }
     }
 
     private func run(listener: String, generation token: UInt64) {
@@ -388,6 +367,7 @@ final class CoreGuardTorStreamEventMonitor: CoreGuardTorStreamEventMonitoring, @
                     )
                 else { throw TorControlError.socketUnavailable }
 
+                guard isCurrent(token) else { return }
                 let reply = try connection.getInfo("net/listeners/socks")
 
                 guard
@@ -399,7 +379,7 @@ final class CoreGuardTorStreamEventMonitor: CoreGuardTorStreamEventMonitoring, @
                 guard isCurrent(token) else { return }
 
                 try connection.subscribeToStreamEvents()
-                setSubscribed(true, generation: token)
+                state.withLock { if $0.generation == token { $0.subscribed = true } }
 
                 while isCurrent(token) {
                     guard let line = try connection.readNextEventLine()
@@ -411,7 +391,11 @@ final class CoreGuardTorStreamEventMonitor: CoreGuardTorStreamEventMonitoring, @
                     record(event, generation: token)
                 }
             } catch {
-                clearSources(generation: token)
+                state.withLock {
+                    guard $0.generation == token else { return }
+                    $0.subscribed = false
+                    $0.sources.removeAll(keepingCapacity: true)
+                }
                 guard isCurrent(token) else { return }
                 Thread.sleep(forTimeInterval: 1)
             }
@@ -422,43 +406,21 @@ final class CoreGuardTorStreamEventMonitor: CoreGuardTorStreamEventMonitoring, @
         _ event: CoreGuardTorStreamEvent,
         generation token: UInt64
     ) {
-        lock.lock()
-        defer { lock.unlock() }
-
-        guard generation == token else { return }
-
-        if event.status == "CLOSED" || event.status == "FAILED" {
-            sourceAddressesByStreamID.removeValue(forKey: event.id)
-        } else if let sourceAddress = event.sourceAddress {
-            if sourceAddressesByStreamID[event.id] == nil,
-                sourceAddressesByStreamID.count >= Self.maximumTrackedStreams
-            {
-                sourceAddressesByStreamID.removeAll(keepingCapacity: true)
+        let source = CoreGuardTorPeerInspector.normalizedEndpoint(event.sourceAddress)
+        state.withLock { state in
+            guard state.generation == token else { return }
+            if event.status == "CLOSED" || event.status == "FAILED" {
+                state.sources.removeValue(forKey: event.id)
+            } else if let source {
+                if state.sources[event.id] == nil, state.sources.count >= Self.maximumTrackedStreams
+                {
+                    state.sources.removeAll(keepingCapacity: true)
+                }
+                state.sources[event.id] = source
+            } else if event.status == "NEW" || event.sourceAddress != nil {
+                state.sources.removeValue(forKey: event.id)
             }
-            sourceAddressesByStreamID[event.id] = sourceAddress
         }
-    }
-
-    private func clearSources(generation token: UInt64) {
-        lock.lock()
-        defer { lock.unlock() }
-
-        guard generation == token else { return }
-
-        isSubscribed = false
-        sourceAddressesByStreamID.removeAll(keepingCapacity: true)
-    }
-
-    private func setSubscribed(
-        _ subscribed: Bool,
-        generation token: UInt64
-    ) {
-        lock.lock()
-        defer { lock.unlock() }
-
-        guard generation == token else { return }
-
-        isSubscribed = subscribed
     }
 }
 
@@ -474,69 +436,20 @@ final class TorControlConnection {
     private static let maximumPendingEvents = 1_024
     private static let maximumPendingEventBytes = 512 * 1_024
     private let descriptor: Int32
-    private var pendingEvents: [String] = []
+    private var pendingEvents: ArraySlice<String> = []
     private var pendingEventBytes = 0
     private var bufferedLineBytes: [UInt8] = []
+    private var input = [UInt8](repeating: 0, count: 8_192)
+    private var unread = 0..<0
 
     init(host: String, port: Int) throws {
-        guard (1...65535).contains(port) else { throw TorControlError.invalidEndpoint }
-
-        var address = sockaddr_storage()
-        let addressLength: socklen_t
-        let family: Int32
-        if host == "127.0.0.1" {
-            var ipv4 = sockaddr_in()
-            ipv4.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-            ipv4.sin_family = sa_family_t(AF_INET)
-            ipv4.sin_port = in_port_t(port).bigEndian
-            guard inet_pton(AF_INET, host, &ipv4.sin_addr) == 1 else {
-                throw TorControlError.invalidEndpoint
-            }
-            _ = withUnsafePointer(to: &ipv4) { source in
-                memcpy(&address, source, MemoryLayout<sockaddr_in>.size)
-            }
-            addressLength = socklen_t(MemoryLayout<sockaddr_in>.size)
-            family = AF_INET
-        } else if host == "::1" {
-            var ipv6 = sockaddr_in6()
-            ipv6.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
-            ipv6.sin6_family = sa_family_t(AF_INET6)
-            ipv6.sin6_port = in_port_t(port).bigEndian
-            guard inet_pton(AF_INET6, host, &ipv6.sin6_addr) == 1 else {
-                throw TorControlError.invalidEndpoint
-            }
-            _ = withUnsafePointer(to: &ipv6) { source in
-                memcpy(&address, source, MemoryLayout<sockaddr_in6>.size)
-            }
-            addressLength = socklen_t(MemoryLayout<sockaddr_in6>.size)
-            family = AF_INET6
-        } else {
+        guard let endpoint = LoopbackEndpoint(host: host, port: port) else {
             throw TorControlError.invalidEndpoint
         }
-
-        let socket = Darwin.socket(family, SOCK_STREAM, 0)
-        guard socket >= 0 else { throw TorControlError.socketUnavailable }
-        var noSignal: Int32 = 1
-        _ = Darwin.setsockopt(
-            socket, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size)
-        )
-        var timeout = timeval(tv_sec: 2, tv_usec: 0)
-        _ = Darwin.setsockopt(
-            socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)
-        )
-        _ = Darwin.setsockopt(
-            socket, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)
-        )
-
-        let connected = withUnsafePointer(to: &address) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { socketAddress in
-                Darwin.connect(socket, socketAddress, addressLength)
-            }
-        }
-        guard connected == 0 else {
-            Darwin.close(socket)
-            throw TorControlError.socketUnavailable
-        }
+        guard
+            let socket = endpoint.connect(
+                deadline: DispatchTime.now().uptimeNanoseconds + 2_000_000_000)
+        else { throw TorControlError.socketUnavailable }
         descriptor = socket
     }
 
@@ -545,15 +458,27 @@ final class TorControlConnection {
     }
 
     func authenticate(cookieFilePath: String) -> Bool {
+        guard let cookie = try? CoreGuardTorCookie.read(path: cookieFilePath) else { return false }
+        return authenticate(cookieFilePath: cookieFilePath, cookie: cookie)
+    }
+
+    static func offersSafeCookie(_ line: String) -> Bool {
+        let fields = line.split(separator: " ", maxSplits: 2)
+        guard fields.count == 3, fields[0] == "250-AUTH", fields[1].hasPrefix("METHODS="),
+            fields[2].hasPrefix("COOKIEFILE=")
+        else { return false }
+        return fields[1].dropFirst("METHODS=".count).split(separator: ",").contains("SAFECOOKIE")
+    }
+
+    fileprivate func authenticate(cookieFilePath: String, cookie: Data) -> Bool {
         do {
             let protocolInfo = try sendCommand("PROTOCOLINFO 1")
             guard protocolInfo.code == 250,
                 let authLine = protocolInfo.lines.first(where: { $0.hasPrefix("250-AUTH ") }),
-                authLine.contains("SAFECOOKIE"),
+                Self.offersSafeCookie(authLine),
                 let reportedPath = TorControlString.quotedValue(after: "COOKIEFILE=", in: authLine),
                 URL(fileURLWithPath: reportedPath).standardizedFileURL.path
                     == URL(fileURLWithPath: cookieFilePath).standardizedFileURL.path,
-                let cookie = try? CoreGuardTorCookie.read(path: cookieFilePath),
                 cookie.count == 32
             else { return false }
 
@@ -564,6 +489,7 @@ final class TorControlConnection {
                 ), challenge.code == 250,
                 let serverHashHex = Self.value(named: "SERVERHASH", in: challenge.lines),
                 let serverNonceHex = Self.value(named: "SERVERNONCE", in: challenge.lines),
+                serverHashHex.utf8.count == 64, serverNonceHex.utf8.count == 64,
                 let serverHash = Data(hexadecimal: serverHashHex),
                 let serverNonce = Data(hexadecimal: serverNonceHex),
                 serverNonce.count == 32
@@ -603,6 +529,7 @@ final class TorControlConnection {
         if !pendingEvents.isEmpty {
             let event = pendingEvents.removeFirst()
             pendingEventBytes -= event.utf8.count
+            if pendingEvents.isEmpty { pendingEvents = [] }
             return event
         }
         do {
@@ -613,7 +540,7 @@ final class TorControlConnection {
     }
 
     private func sendCommand(_ command: String) throws -> TorControlReply {
-        guard !command.contains("\r"), !command.contains("\n") else {
+        guard command.utf8.allSatisfy({ (32...126).contains($0) }) else {
             throw TorControlError.invalidCommand
         }
         let deadline = DispatchTime.now().uptimeNanoseconds + 5_000_000_000
@@ -647,6 +574,7 @@ final class TorControlConnection {
         var lines: [String] = []
         var dataLines: [String] = []
         var totalBytes = 0
+        var replyCode: Int?
         while true {
             let line = try readLine(deadline: deadline)
             if line.hasPrefix("650 ") {
@@ -662,18 +590,20 @@ final class TorControlConnection {
                 pendingEventBytes += eventBytes
                 continue
             }
-            totalBytes += line.utf8.count
+            totalBytes += line.utf8.count + 2
             guard totalBytes <= Self.maximumReplyBytes,
                 line.count >= 4,
-                let code = Int(line.prefix(3))
+                let code = Int(line.prefix(3)), (100...599).contains(code),
+                replyCode == nil || replyCode == code
             else { throw TorControlError.invalidReply }
+            replyCode = code
             lines.append(line)
 
             let separator = line[line.index(line.startIndex, offsetBy: 3)]
             if separator == "+" {
                 while true {
                     let dataLine = try readLine(deadline: deadline)
-                    totalBytes += dataLine.utf8.count
+                    totalBytes += dataLine.utf8.count + 2
                     guard totalBytes <= Self.maximumReplyBytes else {
                         throw TorControlError.replyTooLarge
                     }
@@ -692,61 +622,62 @@ final class TorControlConnection {
     }
 
     private func readLine(deadline: UInt64? = nil) throws -> String {
-        var bytes = bufferedLineBytes
-        while bytes.count < Self.maximumLineBytes {
-            if let deadline, try !waitForIO(Int16(POLLIN), deadline: deadline) {
+        let limit = deadline ?? (DispatchTime.now().uptimeNanoseconds + 2_000_000_000)
+        while true {
+            try Task.checkCancellation()
+            guard DispatchTime.now().uptimeNanoseconds < limit else {
                 throw TorControlError.readTimedOut
             }
-            var byte: UInt8 = 0
-            let flags = deadline == nil ? 0 : MSG_DONTWAIT
-            let count = Darwin.recv(descriptor, &byte, 1, flags)
-            if let deadline, DispatchTime.now().uptimeNanoseconds >= deadline {
-                throw TorControlError.readTimedOut
-            }
-            if count == 1 {
-                if byte == 0x0A {
-                    if bytes.last == 0x0D { bytes.removeLast() }
-                    bufferedLineBytes.removeAll(keepingCapacity: true)
-                    return String(decoding: bytes, as: UTF8.self)
+            if unread.isEmpty {
+                guard try waitForIO(Int16(POLLIN), deadline: limit) else {
+                    throw TorControlError.readTimedOut
                 }
-                bytes.append(byte)
-            } else if count < 0 && errno == EINTR {
-                continue
-            } else if count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) {
-                if deadline != nil { continue }
-                bufferedLineBytes = bytes
-                throw TorControlError.readTimedOut
-            } else {
-                throw TorControlError.readFailed
+                let count = input.withUnsafeMutableBytes {
+                    Darwin.recv(descriptor, $0.baseAddress, $0.count, MSG_DONTWAIT)
+                }
+                if count < 0 && (errno == EINTR || errno == EAGAIN) { continue }
+                guard count > 0 else { throw TorControlError.readFailed }
+                unread = 0..<count
             }
+            let newline = input[unread].firstIndex(of: 0x0A)
+            let end = newline ?? unread.upperBound
+            let part = input[unread.lowerBound..<end]
+            guard bufferedLineBytes.count + part.count < Self.maximumLineBytes else {
+                throw TorControlError.replyTooLarge
+            }
+            bufferedLineBytes.append(contentsOf: part)
+            unread = end..<unread.upperBound
+            guard newline != nil else { continue }
+            unread = unread.dropFirst()
+            if bufferedLineBytes.last == 0x0D { bufferedLineBytes.removeLast() }
+            defer { bufferedLineBytes.removeAll(keepingCapacity: true) }
+            guard let line = String(bytes: bufferedLineBytes, encoding: .utf8) else {
+                throw TorControlError.invalidReply
+            }
+            return line
         }
-        throw TorControlError.replyTooLarge
     }
 
     private func waitForIO(_ events: Int16, deadline: UInt64) throws -> Bool {
-        while true {
-            let now = DispatchTime.now().uptimeNanoseconds
-            guard now < deadline else { return false }
-            let remaining = deadline - now
-            let milliseconds = Int32((remaining + 999_999) / 1_000_000)
-            var item = pollfd(fd: descriptor, events: events, revents: 0)
-            let result = Darwin.poll(&item, 1, milliseconds)
-            if result > 0 {
-                return DispatchTime.now().uptimeNanoseconds < deadline
-            }
-            if result == 0 { return false }
-            if errno != EINTR { throw TorControlError.socketUnavailable }
+        try Task.checkCancellation()
+        if LoopbackEndpoint.waitForSocket(descriptor, events: events, deadline: deadline) {
+            return true
         }
+        try Task.checkCancellation()
+        if DispatchTime.now().uptimeNanoseconds < deadline {
+            throw TorControlError.socketUnavailable
+        }
+        return false
     }
 
     private static func value(named key: String, in lines: [String]) -> String? {
-        let prefix = "\(key)="
-        for line in lines {
-            guard let range = line.range(of: prefix) else { continue }
-            let value = line[range.upperBound...].prefix { !$0.isWhitespace }
-            if !value.isEmpty { return String(value) }
+        guard lines.count == 1, let line = lines.first, line.hasPrefix("250 AUTHCHALLENGE ") else {
+            return nil
         }
-        return nil
+        let prefix = "\(key)="
+        let matches = line.split(separator: " ").filter { $0.hasPrefix(prefix) }
+        guard matches.count == 1, let field = matches.first else { return nil }
+        return String(field.dropFirst(prefix.count))
     }
 
     private static func randomBytes(count: Int) -> Data {
@@ -760,7 +691,6 @@ final class TorControlConnection {
 }
 
 private enum TorControlError: Error {
-    case cookieUnreadable
     case invalidEndpoint
     case socketUnavailable
     case invalidCommand

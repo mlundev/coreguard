@@ -141,8 +141,10 @@ enum BitcoinCoreNetwork: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 
     func cookieURL(in directory: URL) -> URL {
-        let folder = self == .mainnet ? directory : directory.appendingPathComponent(rawValue)
-        return folder.appendingPathComponent(".cookie")
+        let folder =
+            self == .mainnet
+            ? directory : directory.appending(path: rawValue, directoryHint: .isDirectory)
+        return folder.appending(path: ".cookie", directoryHint: .notDirectory)
     }
 
     func matches(chain: String) -> Bool {
@@ -164,7 +166,7 @@ struct CoreGuardConfiguration: Sendable {
     var bitcoinRPC: BitcoinCoreRPC {
         BitcoinCoreRPC(
             cookieURL: network.cookieURL(
-                in: URL(fileURLWithPath: dataDirectory, isDirectory: true)),
+                in: URL(filePath: dataDirectory, directoryHint: .isDirectory)),
             port: rpcPort ?? network.port
         )
     }

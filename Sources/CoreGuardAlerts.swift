@@ -121,8 +121,9 @@ struct CoreGuardAlertDelivery {
         } else {
             outageStartedAt = nil
         }
-        pending.formUnion(newlyActive.filter(preferences.allows))
-        pending.formIntersection(active.filter(preferences.allows))
+        pending.formUnion(newlyActive)
+        pending.formIntersection(active)
+        pending = pending.filter(preferences.allows)
         guard !preferences.isQuiet(at: now) else { return [] }
 
         var ready = pending

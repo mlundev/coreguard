@@ -1,8 +1,9 @@
 import CryptoKit
 import Darwin
 import Foundation
+import os
 
-final class FakeTorControlPort: @unchecked Sendable {
+final class FakeTorControlPort: Sendable {
     private static let serverToControllerKey =
         Data("Tor safe cookie authentication server-to-controller hash".utf8)
     private static let controllerToServerKey =
@@ -11,15 +12,23 @@ final class FakeTorControlPort: @unchecked Sendable {
     private let cookie: Data
     private let cookieFilePath: String
     private let listener: Int32
-    private let stateLock = NSLock()
-    private var isStopped = false
-    private var nextNonceSeed: UInt8 = 0
-    private var storedFailure: String?
-    private var rejectedInfoCommand: String?
-    private var partialInfoCommand: String?
-    private var recoveryTestEnabled = false
-    private var streamFloodEnabled = false
-    private var subscriptionCount = 0
+    private struct State: Sendable {
+        var isStopped = false
+        var nextNonceSeed: UInt8 = 0
+        var storedFailure: String?
+        var rejectedInfoCommand: String?
+        var partialInfoCommand: String?
+        var recoveryTestEnabled = false
+        var streamFloodEnabled = false
+        var subscriptionCount = 0
+    }
+    private let state = OSAllocatedUnfairLock(initialState: State())
+    private let challengeDeclined = DispatchSemaphore(value: 0)
+
+    func waitForDeclinedChallenge() -> Bool {
+        challengeDeclined.wait(timeout: .now() + 2) == .success
+    }
+
     private let disconnectSubscription = DispatchSemaphore(value: 0)
     private let subscribed = DispatchSemaphore(value: 0)
     private let streamStatusRead = DispatchSemaphore(value: 0)
@@ -27,9 +36,7 @@ final class FakeTorControlPort: @unchecked Sendable {
     let port: Int
 
     var failure: String? {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        return storedFailure
+        state.withLock { $0.storedFailure }
     }
 
     init(cookie: Data, cookieFilePath: String) throws {
@@ -91,21 +98,15 @@ final class FakeTorControlPort: @unchecked Sendable {
     }
 
     func enableStreamFlood() {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        streamFloodEnabled = true
+        state.withLock { $0.streamFloodEnabled = true }
     }
 
     private func shouldFloodStreams() -> Bool {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        return streamFloodEnabled
+        state.withLock { $0.streamFloodEnabled }
     }
 
     func enableRecoveryTest() {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        recoveryTestEnabled = true
+        state.withLock { $0.recoveryTestEnabled = true }
     }
 
     func interruptSubscription() {
@@ -113,37 +114,27 @@ final class FakeTorControlPort: @unchecked Sendable {
     }
 
     private func subscriptionNumber() -> Int? {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-
-        guard recoveryTestEnabled else { return nil }
-
-        subscriptionCount += 1
-        return subscriptionCount
+        state.withLock {
+            guard $0.recoveryTestEnabled else { return nil }
+            $0.subscriptionCount += 1
+            return $0.subscriptionCount
+        }
     }
 
     func rejectInfoCommand(_ command: String?) {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        rejectedInfoCommand = command
+        state.withLock { $0.rejectedInfoCommand = command }
     }
 
     func timeoutInfoCommand(_ command: String?) {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        partialInfoCommand = command
+        state.withLock { $0.partialInfoCommand = command }
     }
 
     private func shouldTimeout(_ command: String) -> Bool {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        return partialInfoCommand == command
+        state.withLock { $0.partialInfoCommand == command }
     }
 
     private func shouldReject(_ command: String) -> Bool {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        return rejectedInfoCommand == command
+        state.withLock { $0.rejectedInfoCommand == command }
     }
 
     func waitForSubscription(timeout: TimeInterval) -> Bool {
@@ -155,13 +146,12 @@ final class FakeTorControlPort: @unchecked Sendable {
     }
 
     func stop() {
-        stateLock.lock()
-        guard !isStopped else {
-            stateLock.unlock()
-            return
+        let shouldClose = state.withLock {
+            if $0.isStopped { return false }
+            $0.isStopped = true
+            return true
         }
-        isStopped = true
-        stateLock.unlock()
+        guard shouldClose else { return }
         _ = Darwin.shutdown(listener, SHUT_RDWR)
         Darwin.close(listener)
     }
@@ -193,7 +183,11 @@ final class FakeTorControlPort: @unchecked Sendable {
                 socklen_t(MemoryLayout<timeval>.size)
             )
             DispatchQueue.global(qos: .utility).async { [weak self] in
-                self?.serve(client)
+                guard let self else {
+                    Darwin.close(client)
+                    return
+                }
+                self.serve(client)
             }
         }
     }
@@ -266,6 +260,15 @@ final class FakeTorControlPort: @unchecked Sendable {
                         "250+stream-status=\r\n41 SUCCEEDED 7 peer.onion:8333\r\n.\r\n250 OK\r\n",
                         to: client
                     )
+                else { return }
+            case "GETINFO test-framing":
+                guard send("250+test=\r\n..escaped\r\n.\r", to: client),
+                    send("\n250 OK\r\n650 STREAM 99 CLOSED 0 example:1\r\n", to: client)
+                else { return }
+            case "GETINFO test-mixed-codes":
+                guard send("551-error\r\n250 OK\r\n", to: client) else { return }
+            case "GETINFO test-long-line":
+                guard send("250 " + String(repeating: "a", count: 16_384) + "\r\n", to: client)
                 else { return }
             case "GETINFO test-slow-reply":
                 for _ in 0..<12 {
@@ -363,9 +366,14 @@ final class FakeTorControlPort: @unchecked Sendable {
                 "250-AUTH METHODS=SAFECOOKIE COOKIEFILE=\"\(cookieFilePath)\"\r\n"
                     + "250-VERSION Tor=\"0.4.9.17\"\r\n250 OK\r\n",
                 to: client
-            ),
-            let challengeCommand = readLine(from: client),
-            challengeCommand.hasPrefix("AUTHCHALLENGE SAFECOOKIE "),
+            )
+        else { return false }
+        // A cookie path mismatch should close the connection before AUTHCHALLENGE.
+        guard let challengeCommand = readLine(from: client) else {
+            challengeDeclined.signal()
+            return false
+        }
+        guard challengeCommand.hasPrefix("AUTHCHALLENGE SAFECOOKIE "),
             let clientNonce = Data(
                 testHexadecimal: String(
                     challengeCommand.dropFirst(
@@ -414,10 +422,11 @@ final class FakeTorControlPort: @unchecked Sendable {
     }
 
     private func makeServerNonce() -> Data {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        let seed = nextNonceSeed
-        nextNonceSeed &+= 1
+        let seed = state.withLock {
+            let seed = $0.nextNonceSeed
+            $0.nextNonceSeed &+= 1
+            return seed
+        }
         return Data((0..<32).map { UInt8(truncatingIfNeeded: Int(seed) + $0 * 7) })
     }
 
@@ -456,7 +465,7 @@ final class FakeTorControlPort: @unchecked Sendable {
                 )
                 if count > 0 {
                     sent += count
-                } else if errno != EINTR {
+                } else if count == 0 || errno != EINTR {
                     return false
                 }
             }
@@ -465,15 +474,11 @@ final class FakeTorControlPort: @unchecked Sendable {
     }
 
     private func stopped() -> Bool {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        return isStopped
+        state.withLock { $0.isStopped }
     }
 
     private func setFailure(_ message: String) {
-        stateLock.lock()
-        if storedFailure == nil { storedFailure = message }
-        stateLock.unlock()
+        state.withLock { if $0.storedFailure == nil { $0.storedFailure = message } }
     }
 }
 

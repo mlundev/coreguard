@@ -23,7 +23,7 @@ printf '%s\n' "$review_data"
 For direct distribution, sign the build with an Apple Developer ID Application
 certificate and configure a `notarytool` Keychain profile. Run
 `./scripts/release.sh PATH_TO_APP KEYCHAIN_PROFILE` to notarize and staple the
-bundle. The script reopens its output ZIP and verifies the signature, stapled
+bundle. Use an unused ZIP destination. The release script checks the signature, architecture, minimum system, Hardened Runtime and signed sandbox entitlements before submission. The script reopens its output ZIP and verifies the signature, stapled
 ticket and Gatekeeper assessment before writing the final archive.
 
 Before publishing a direct-download release, extract the final ZIP in a clean location on a separate Mac, verify the

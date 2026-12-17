@@ -14,12 +14,13 @@ if [[ ! -d "$APP_PATH/Contents" ]]; then
     echo "APP_PATH must point to a macOS .app bundle." >&2
     exit 2
 fi
-if [[ -d "$OUTPUT_ZIP" ]]; then
-    echo "OUTPUT_ZIP must be a file path." >&2
+if [[ "$OUTPUT_ZIP" != *.zip || -e "$OUTPUT_ZIP" || -L "$OUTPUT_ZIP" ]]; then
+    echo "OUTPUT_ZIP must be an unused .zip path." >&2
     exit 2
 fi
 
-/usr/bin/codesign --verify --deep --strict "$APP_PATH"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+"$SCRIPT_DIR/verify-app.sh" "$APP_PATH"
 SIGNATURE=$(/usr/bin/codesign --display --verbose=4 "$APP_PATH" 2>&1)
 if ! /usr/bin/grep -q '^Authority=Developer ID Application:' <<<"$SIGNATURE"; then
     echo "Sign the app with an Apple Developer ID Application certificate before notarizing." >&2
@@ -39,9 +40,9 @@ CANDIDATE_ZIP="$STAGING_DIR/verified.zip"
 /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$CANDIDATE_ZIP"
 /usr/bin/ditto -x -k "$CANDIDATE_ZIP" "$VERIFY_DIR"
 EXTRACTED_APP="$VERIFY_DIR/$(/usr/bin/basename "$APP_PATH")"
-/usr/bin/codesign --verify --deep --strict "$EXTRACTED_APP"
+"$SCRIPT_DIR/verify-app.sh" "$EXTRACTED_APP"
 /usr/bin/xcrun stapler validate "$EXTRACTED_APP"
 /usr/sbin/spctl --assess --type execute --verbose "$EXTRACTED_APP"
 
-/bin/mv -f "$CANDIDATE_ZIP" "$OUTPUT_ZIP"
+/bin/ln "$CANDIDATE_ZIP" "$OUTPUT_ZIP"
 echo "Notarized release archive created at: $OUTPUT_ZIP"

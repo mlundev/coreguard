@@ -53,6 +53,7 @@ struct CoreGuardDataCollector: Sendable {
             ?? CoreGuardTorStreamEventMonitor(settings: torControlSettings)
     }
 
+    @concurrent
     func collect(forceTorCheck: Bool = false) async -> CoreGuardSnapshot {
         guard !Task.isCancelled else {
             return disconnectedSnapshot(issue: "RPC unavailable")

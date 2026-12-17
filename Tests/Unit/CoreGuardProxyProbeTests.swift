@@ -2,10 +2,12 @@ import CoreGraphics
 import Darwin
 import Dispatch
 import Foundation
+import os
 
 @main
 enum CoreGuardProxyProbeTests {
     static func main() async throws {
+        try await checkTransportBoundaries()
         checkDashboardPlacement()
         checkRetryPolicy()
         checkPeerSummary()
@@ -19,6 +21,8 @@ enum CoreGuardProxyProbeTests {
         if CommandLine.arguments.contains("--rpc-only") { return }
 
         try checkHandshake(with: [0x05, 0x00], expected: true)
+        try checkHandshake(with: [0x05], expected: false)
+        try checkHandshake(with: [0x04, 0x00], expected: false)
         try checkHandshake(with: [0x05, 0x02], expected: false)
         try checkHandshake(with: nil, expected: false, responseDelayMilliseconds: 1_000)
 
@@ -328,14 +332,69 @@ enum CoreGuardProxyProbeTests {
         precondition(CoreGuardRetryPolicy.delaySeconds(afterConsecutiveFailures: 10) == 60)
     }
 
-    private static func waitFor(_ semaphore: DispatchSemaphore, timeout: TimeInterval) async -> Bool
-    {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global().async {
-                continuation.resume(
-                    returning: semaphore.wait(timeout: .now() + timeout) == .success)
-            }
+    private static func checkTransportBoundaries() async throws {
+        for value in [
+            "user@127.0.0.1:1", "127.0.0.1:1/", "127.0.0.1:1?x", "[::1]:1#x",
+            "127.0.0.1:0", "[::1]:65536", "127.0.0.1:+1", "localhost:1", "127.0.0.1:1\\n",
+        ] {
+            precondition(CoreGuardProxyProbe.socks5NoAuthenticationAvailable(for: value) == nil)
+            precondition(CoreGuardTorPeerInspector.normalizedEndpoint(value) == nil)
         }
+        precondition(LoopbackEndpoint("[::1]:65535")?.normalized == "[::1]:65535")
+        precondition(LoopbackEndpoint("127.0.0.1:09050")?.normalized == "127.0.0.1:9050")
+        precondition(LoopbackEndpoint(host: "192.0.2.1", port: 9051) == nil)
+
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let rpc = try MockBitcoinCoreRPC.make(directory: directory) { method in
+            MockBitcoinCoreRPC.reply(method, result: "null")
+        }
+        let invalid = await rpc.call(.network, credentials: try rpc.credentials())
+        guard case .failure(.invalidResponse) = invalid else { preconditionFailure() }
+        for body in [
+            #"{"id":"wrong","result":{}}"#, #"{"id":"getnetworkinfo","result":[]}"#,
+            #"{"id":"getnetworkinfo","result":{},"error":true}"#,
+        ] {
+            let client = try MockBitcoinCoreRPC.make(directory: directory) { _ in
+                (200, Data(body.utf8))
+            }
+            let response = await client.call(.network, credentials: try client.credentials())
+            guard case .failure(.invalidResponse) = response else { preconditionFailure() }
+        }
+
+        let attempts = OSAllocatedUnfairLock(initialState: [String]())
+        let client = BitcoinCoreRPC(cookieURL: rpc.cookieURL, port: 8332) { request in
+            guard let url = request.url else { preconditionFailure() }
+            attempts.withLock { $0.append(url.absoluteString) }
+            if url.host == "127.0.0.1" { throw URLError(.cannotConnectToHost) }
+            throw URLError(.timedOut)
+        }
+        let timeout = await client.call(.network, credentials: "test")
+        guard case .failure(.timedOut) = timeout else { preconditionFailure() }
+        precondition(attempts.withLock { $0 } == ["http://127.0.0.1:8332/", "http://[::1]:8332/"])
+        let cancelled = Task {
+            try? await Task.sleep(for: .seconds(5))
+            return await client.call(.network, credentials: "test")
+        }
+        cancelled.cancel()
+        guard case .failure(.unavailable) = await cancelled.value else { preconditionFailure() }
+        precondition(attempts.withLock { $0.count } == 2)
+
+        let link = directory.appending(path: "link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: rpc.cookieURL)
+        precondition((try? CookieFile.read(link, limit: 33)) == nil)
+        precondition((try? CookieFile.read(directory, limit: 33)) == nil)
+        for text in [
+            "__cookie__:", "name:secret", "__cookie__:bad value",
+            "__cookie__:" + String(repeating: "x", count: 502),
+        ] {
+            try Data(text.utf8).write(to: rpc.cookieURL, options: .atomic)
+            precondition((try? rpc.credentials()) == nil)
+        }
+        try Data("__cookie__:rotated".utf8).write(to: rpc.cookieURL, options: .atomic)
+        let token = try rpc.credentials()
+        precondition(token == Data("__cookie__:rotated".utf8).base64EncodedString())
+        print("CoreGuard loopback, cookie, cancellation and RPC envelope checks passed.")
     }
 
     private static func checkHandshake(
@@ -413,29 +472,21 @@ enum CoreGuardProxyProbeTests {
         case bindSetup(Int32)
         case listenSetup(Int32)
         case addressLookup
-        case mockServerSetup
         case serverTimeout
     }
 
 }
 
-private final class RecordingTorStreamMonitor: CoreGuardTorStreamEventMonitoring,
-    @unchecked Sendable
-{
-    private let lock = NSLock()
+private final class RecordingTorStreamMonitor: CoreGuardTorStreamEventMonitoring {
+    private let proxy = OSAllocatedUnfairLock(initialState: String?.none)
     private let started = DispatchSemaphore(value: 0)
-    private var storedProxy: String?
 
     var startedProxy: String? {
-        lock.lock()
-        defer { lock.unlock() }
-        return storedProxy
+        proxy.withLock { $0 }
     }
 
     func start(for socksProxy: String?) {
-        lock.lock()
-        storedProxy = socksProxy
-        lock.unlock()
+        proxy.withLock { $0 = socksProxy }
         started.signal()
     }
 

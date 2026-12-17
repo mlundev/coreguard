@@ -6,12 +6,14 @@ BUILD_DIR="$(/usr/bin/mktemp -d /private/tmp/coreguard-settings-tests.XXXXXX)"
 trap '/bin/rm -rf "$BUILD_DIR"' EXIT
 
 /usr/bin/xcrun swiftc \
-    -swift-version 6 \
+    -swift-version 6 -strict-concurrency=complete -warnings-as-errors \
+    -target arm64-apple-macos14.0 \
     -parse-as-library \
     -module-cache-path "$BUILD_DIR/ModuleCache" \
     -framework SwiftUI \
     -framework AppKit \
     -framework UserNotifications \
+    "$PROJECT_DIR/Sources/CoreGuardLocalIO.swift" \
     "$PROJECT_DIR/Sources/BitcoinCoreRPC.swift" \
     "$PROJECT_DIR/Sources/CoreGuardConfiguration.swift" \
     "$PROJECT_DIR/Sources/CoreGuardSettingsModel.swift" \
@@ -28,4 +30,4 @@ trap '/bin/rm -rf "$BUILD_DIR"' EXIT
     "$PROJECT_DIR/Tests/Integration/CoreGuardSettingsIntegrationTests.swift" \
     -o "$BUILD_DIR/CoreGuardSettingsIntegrationTests"
 
-"$BUILD_DIR/CoreGuardSettingsIntegrationTests"
+"$BUILD_DIR/CoreGuardSettingsIntegrationTests" "$@"

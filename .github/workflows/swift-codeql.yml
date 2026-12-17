@@ -5,11 +5,15 @@ on:
     branches: [main]
     paths:
       - 'Sources/**'
+      - 'CoreGuard.entitlements'
+      - 'scripts/**'
       - '.github/workflows/**'
   pull_request:
     branches: [main]
     paths:
       - 'Sources/**'
+      - 'CoreGuard.entitlements'
+      - 'scripts/**'
       - '.github/workflows/**'
   workflow_dispatch:
   schedule:
@@ -21,7 +25,7 @@ permissions:
 
 jobs:
   swift-analysis:
-    # CodeQL 2.27 cannot trace Swift builds with macOS 27 or Xcode 27.
+    # Manual Swift tracing needs a supported host. Xcode 27 only supports build mode none.
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -36,7 +40,7 @@ jobs:
           swift --version
           sw_vers -productVersion
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: swift
           build-mode: manual
@@ -44,13 +48,13 @@ jobs:
         env:
           DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
         run: |
-          xcrun swiftc -swift-version 6 -parse-as-library -target arm64-apple-macos14.0 \
+          xcrun swiftc -swift-version 6 -strict-concurrency=complete -parse-as-library -target arm64-apple-macos14.0 \
             -Onone -whole-module-optimization -emit-sil \
             -module-cache-path "$RUNNER_TEMP/SwiftModuleCache" \
             Sources/*.swift -o "$RUNNER_TEMP/CoreGuard.sil"
           test -s "$RUNNER_TEMP/CoreGuard.sil"
       - name: Analyze Swift
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           output: ${{ runner.temp }}/swift-codeql-results
           upload: ${{ github.event_name == 'pull_request' && 'never' || 'always' }}
@@ -74,12 +78,12 @@ jobs:
         with:
           persist-credentials: false
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: actions
           build-mode: none
       - name: Analyze workflows
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           upload: ${{ github.event_name == 'pull_request' && 'never' || 'always' }}
           upload-database: false

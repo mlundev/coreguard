@@ -17,14 +17,18 @@ enum MockBitcoinCoreRPC {
             precondition(request.httpMethod == "POST")
             let token = Data("__cookie__:test-secret".utf8).base64EncodedString()
             precondition(request.value(forHTTPHeaderField: "Authorization") == "Basic \(token)")
-            let json = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
-            let id = json["method"] as! String
+            guard let url = request.url, let payload = request.httpBody,
+                let json = try JSONSerialization.jsonObject(with: payload) as? [String: Any],
+                let id = json["method"] as? String, let method = BitcoinCoreRPC.Method(rawValue: id)
+            else { preconditionFailure("Invalid RPC request") }
             precondition(json["id"] as? String == id)
             precondition((json["params"] as? [String])?.isEmpty == true)
-            let (status, result) = try await body(BitcoinCoreRPC.Method(rawValue: id)!)
-            let response = HTTPURLResponse(
-                url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
-                headerFields: ["Content-Type": "application/json"])!
+            let (status, result) = try await body(method)
+            guard
+                let response = HTTPURLResponse(
+                    url: url, statusCode: status, httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"])
+            else { preconditionFailure() }
             return (result, response)
         }
     }

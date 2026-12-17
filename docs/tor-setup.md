@@ -22,6 +22,8 @@ CoreGuard's **Settings → Node → Tor integration**. Restart Tor after changin
 
 In CoreGuard, select the cookie file or its containing folder. Folder access is recommended because Tor may replace its authentication cookie when restarting. CoreGuard stores a read-only security-scoped bookmark and resolves the cookie within the selected folder when needed. File-only access may need to be granted again after cookie replacement.
 
+Choose the actual cookie file or its parent folder. A final symlink, a directory in place of the cookie, or a cookie other than 32 bytes fails validation. The SOCKS listener must use a numeric loopback address such as `127.0.0.1:9050` or `[::1]:9050`. User information, paths and query strings are rejected.
+
 Keep the ControlPort bound to loopback. CoreGuard only connects to `127.0.0.1`.
 The account running CoreGuard must be able to read the cookie file; avoid making
 the cookie world-readable. If Tor runs as another service account, grant only

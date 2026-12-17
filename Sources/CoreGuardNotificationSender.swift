@@ -1,9 +1,10 @@
 import Dispatch
 import Foundation
-@preconcurrency import UserNotifications
+import UserNotifications
+import os
 
 @MainActor
-protocol CoreGuardNotificationClient: AnyObject {
+protocol CoreGuardNotificationClient: AnyObject, Sendable {
     func requestAuthorization(completion: @escaping @Sendable (Bool) -> Void)
     func addNotification(
         title: String, body: String, completion: (@Sendable ((any Error)?) -> Void)?
@@ -63,8 +64,8 @@ final class SystemCoreGuardNotificationClient: NSObject, CoreGuardNotificationCl
             if let error {
                 let details = error as NSError
                 NSLog(
-                    "CoreGuard notification authorization error: domain=%@ code=%ld description=%@",
-                    details.domain, details.code, details.localizedDescription
+                    "CoreGuard notification authorization error: domain=%@ code=%ld",
+                    details.domain, details.code
                 )
             }
             completion(granted)
@@ -116,13 +117,13 @@ final class CoreGuardNotificationSender {
     func send(
         _ message: String, completion: (@MainActor @Sendable (DeliveryResult) -> Void)? = nil
     ) {
-        client.requestAuthorization { [weak self] granted in
-            Task { @MainActor [weak self] in
+        client.requestAuthorization { [client] granted in
+            Task { @MainActor in
                 guard granted else {
                     completion?(.denied)
                     return
                 }
-                self?.client.addNotification(title: "CoreGuard", body: message) { error in
+                client.addNotification(title: "CoreGuard", body: message) { error in
                     guard let completion else { return }
                     let result: DeliveryResult = error == nil ? .accepted : .failed
                     Task { @MainActor in completion(result) }
@@ -142,18 +143,20 @@ enum CoreGuardNotificationSmokeTest {
         let client = SystemCoreGuardNotificationClient()
         defer { withExtendedLifetime(client) {} }
         let center = UNUserNotificationCenter.current()
-        let state = NotificationSmokeTestState()
+        let authorized = OSAllocatedUnfairLock(initialState: false)
+        let addFailed = OSAllocatedUnfairLock(initialState: false)
+        let delivered = OSAllocatedUnfairLock(initialState: false)
         let settingsReady = DispatchSemaphore(value: 0)
 
         center.getNotificationSettings { settings in
-            state.setSettings(settings)
+            let allowed =
+                settings.authorizationStatus == .authorized
+                && settings.alertSetting == .enabled && settings.alertStyle != .none
+            authorized.withLock { $0 = allowed }
             settingsReady.signal()
         }
         guard settingsReady.wait(timeout: .now() + 5) == .success,
-            let settings = state.settings,
-            settings.authorizationStatus == .authorized,
-            settings.alertSetting == .enabled,
-            settings.alertStyle != .none
+            authorized.withLock({ $0 })
         else {
             print("Notification smoke test skipped: CoreGuard has no banner authorization.")
             return skippedStatus
@@ -171,15 +174,15 @@ enum CoreGuardNotificationSmokeTest {
         )
         let requestAdded = DispatchSemaphore(value: 0)
         center.add(request) { error in
-            state.setAddError(error?.localizedDescription)
+            addFailed.withLock { $0 = error != nil }
             requestAdded.signal()
         }
         guard requestAdded.wait(timeout: .now() + 5) == .success else {
             print("Notification smoke test failed: Notification Center did not accept the request.")
             return 1
         }
-        if let error = state.addError {
-            print("Notification smoke test failed: \(error)")
+        if addFailed.withLock({ $0 }) {
+            print("Notification smoke test failed: request rejected.")
             return 1
         }
 
@@ -187,14 +190,15 @@ enum CoreGuardNotificationSmokeTest {
         while Date() < deadline {
             let queryFinished = DispatchSemaphore(value: 0)
             center.getDeliveredNotifications { notifications in
-                state.setDelivered(notifications.contains { $0.request.identifier == identifier })
+                let found = notifications.contains { $0.request.identifier == identifier }
+                delivered.withLock { $0 = found }
                 queryFinished.signal()
             }
             guard queryFinished.wait(timeout: .now() + 2) == .success else {
                 print("Notification smoke test failed: delivery status could not be read.")
                 return 1
             }
-            if state.wasDelivered {
+            if delivered.withLock({ $0 }) {
                 print("Notification delivered to macOS Notification Center.")
                 return 0
             }
@@ -203,48 +207,5 @@ enum CoreGuardNotificationSmokeTest {
 
         print("Notification smoke test failed: the test notification was not delivered.")
         return 1
-    }
-}
-
-private final class NotificationSmokeTestState: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storedSettings: UNNotificationSettings?
-    private var storedAddError: String?
-    private var storedWasDelivered = false
-
-    var settings: UNNotificationSettings? {
-        lock.lock()
-        defer { lock.unlock() }
-        return storedSettings
-    }
-
-    var addError: String? {
-        lock.lock()
-        defer { lock.unlock() }
-        return storedAddError
-    }
-
-    var wasDelivered: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return storedWasDelivered
-    }
-
-    func setSettings(_ settings: UNNotificationSettings) {
-        lock.lock()
-        storedSettings = settings
-        lock.unlock()
-    }
-
-    func setAddError(_ error: String?) {
-        lock.lock()
-        storedAddError = error
-        lock.unlock()
-    }
-
-    func setDelivered(_ delivered: Bool) {
-        lock.lock()
-        storedWasDelivered = delivered
-        lock.unlock()
     }
 }

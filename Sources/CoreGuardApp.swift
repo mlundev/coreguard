@@ -2,6 +2,7 @@ import AppKit
 import Darwin
 import SwiftUI
 
+@MainActor
 enum CGAssets {
     static let bitcoinLogo = Bundle.main.url(forResource: "bitcoin-128", withExtension: "png")
         .flatMap(NSImage.init(contentsOf:))
@@ -101,7 +102,6 @@ final class CoreGuardAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDele
 
     private func applyConnectionSettings() {
         node.configure(settings.configuration, profileID: settings.selectedProfileID)
-        updateStatusItem()
     }
 
     private func chooseBitcoinFolder() {

@@ -169,6 +169,16 @@ enum CoreGuardNotificationTests {
         let client = FakeCoreGuardNotificationClient()
         let sender = CoreGuardNotificationSender(client: client)
 
+        let transient = FakeCoreGuardNotificationClient()
+        let result: CoreGuardNotificationSender.DeliveryResult = await withCheckedContinuation {
+            continuation in
+            CoreGuardNotificationSender(client: transient).send("Transient sender") {
+                continuation.resume(returning: $0)
+            }
+            transient.resolveNextAuthorization(granted: true)
+        }
+        precondition(result == .accepted)
+
         let denied: CoreGuardNotificationSender.DeliveryResult = await withCheckedContinuation {
             continuation in
             sender.send("Bitcoin Core warning: mock warning") { continuation.resume(returning: $0) }

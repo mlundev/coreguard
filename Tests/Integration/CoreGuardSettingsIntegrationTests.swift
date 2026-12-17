@@ -416,7 +416,7 @@ enum CoreGuardSettingsIntegrationTests {
         try checkExpiredHistoryCleanup()
         checkDeletedProfileHistoryCleanup()
         checkMenuBarDisplay()
-        checkNodeProfilePersistence()
+        try checkNodeProfilePersistence()
         let suiteName = "CoreGuardProfileSwitchTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -483,6 +483,25 @@ enum CoreGuardSettingsIntegrationTests {
         unavailableCollector.stopMonitoring()
 
         print("CoreGuard RPC outage diagnostics checks passed.")
+
+        let lifecycle = NodeMonitor(
+            notificationSender: CoreGuardNotificationSender(client: TestNotificationClient()),
+            defaults: defaults, makeRPC: { _ in firstRPC })
+        let config = CoreGuardConfiguration(
+            dataDirectory: directory.path, torControlPort: 9051, torCookiePath: "")
+        lifecycle.configure(config, profileID: firstProfileID)
+        lifecycle.startMonitoring()
+        lifecycle.startMonitoring()
+        lifecycle.stopMonitoring()
+        try await Task.sleep(for: .milliseconds(400))
+        precondition(!lifecycle.isRefreshing && lifecycle.lastUpdated == nil)
+        lifecycle.startMonitoring()
+        lifecycle.refresh(forceTorCheck: true, bypassBackoff: false)
+        let completed = await waitUntil { lifecycle.lastTorTestDate != nil }
+        lifecycle.stopMonitoring()
+        precondition(completed && !lifecycle.isTestingTor)
+        print("CoreGuard polling cancellation and queued Tor refresh checks passed.")
+        if CommandLine.arguments.contains("--without-listeners") { return }
 
         let torCookie = Data(repeating: 42, count: 32)
         let torCookieURL = directory.appendingPathComponent("test-tor-cookie")
@@ -880,7 +899,7 @@ enum CoreGuardSettingsIntegrationTests {
         precondition(store.samples.isEmpty)
     }
 
-    private static func checkNodeProfilePersistence() {
+    private static func checkNodeProfilePersistence() throws {
         let suiteName = "CoreGuardNodeProfileTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -891,7 +910,7 @@ enum CoreGuardSettingsIntegrationTests {
             #"""
             {"id":"00000000-0000-0000-0000-000000000001","name":"Legacy","cliPath":"/mock/cli","dataDirectory":"/mock/bitcoin","torControlPort":19051,"torCookiePath":"/mock/tor-cookie"}
             """#.utf8)
-        let decoded = try! JSONDecoder().decode(CoreGuardNodeProfile.self, from: legacyProfile)
+        let decoded = try JSONDecoder().decode(CoreGuardNodeProfile.self, from: legacyProfile)
         precondition(decoded.network == nil && decoded.rpcPort == nil)
         let initial = CoreGuardNodeProfileStore.load(from: defaults)
         precondition(initial.profiles.count == 1)

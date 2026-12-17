@@ -57,7 +57,7 @@ struct CoreGuardDashboardHistory: View {
         zip(samples, samples.dropFirst()).compactMap { first, second in
             let seconds = second.date.timeIntervalSince(first.date)
             guard seconds > 0, seconds <= HistorySparkline.maximumGap,
-                let start = first[keyPath: keyPath],
+                let start = first[keyPath: keyPath], start >= 0,
                 let end = second[keyPath: keyPath], end >= start
             else { return nil }
             return HistorySparkline.Sample(
@@ -121,7 +121,7 @@ private struct HistorySparkline: View {
             return value.formatted(.number.precision(.fractionLength(0)))
         case .bytes:
             let byteCount = Int64(exactly: value.rounded()) ?? Int64.max
-            return ByteCountFormatter.string(fromByteCount: byteCount, countStyle: .decimal)
+            return byteCount.formatted(.byteCount(style: .decimal))
         case .percent:
             return value.formatted(.percent.precision(.fractionLength(1)))
         }
@@ -146,8 +146,8 @@ private struct HistorySparkline: View {
             }
             Canvas { context, size in
                 guard let firstTime = samples.first?.time, let lastTime = samples.last?.time,
-                    lastTime > firstTime, let minimum = samples.map(\.value).min(),
-                    let maximum = samples.map(\.value).max()
+                    lastTime > firstTime, let minimum = samples.lazy.map(\.value).min(),
+                    let maximum = samples.lazy.map(\.value).max()
                 else { return }
 
                 let duration = lastTime.timeIntervalSince(firstTime)
