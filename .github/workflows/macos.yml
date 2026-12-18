@@ -15,6 +15,9 @@ on:
 permissions:
   contents: read
 
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+
 jobs:
   build-and-test:
     runs-on: xcode-27
@@ -23,11 +26,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Toolchain versions
+      - &check-toolchain
+        name: Verify Xcode, macOS SDK and Swift versions
         run: |
-          xcodebuild -version
-          xcrun --sdk macosx --show-sdk-version
-          swift --version
+          set -euo pipefail
+          xcodebuild -version | tee "$RUNNER_TEMP/xcode-version"
+          xcrun --sdk macosx --show-sdk-version | tee "$RUNNER_TEMP/sdk-version"
+          xcrun swiftc --version | tee "$RUNNER_TEMP/swift-version"
+          grep -Fx 'Xcode 27.3' "$RUNNER_TEMP/xcode-version"
+          grep -Fx 'Build version 27C47' "$RUNNER_TEMP/xcode-version"
+          grep -Fx '27.3' "$RUNNER_TEMP/sdk-version"
+          grep -E 'Apple Swift version 6\.4\.4([[:space:]]|$)' "$RUNNER_TEMP/swift-version"
           swift format --version
       - name: Check Swift formatting
         run: swift format lint --strict Sources/*.swift Tests/*/*.swift
@@ -48,12 +57,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Toolchain versions
-        run: |
-          xcodebuild -version
-          xcrun --sdk macosx --show-sdk-version
-          swift --version
-          swift format --version
+      - *check-toolchain
       - name: Install Tor
         run: brew install tor
       - name: Check live Tor compatibility
