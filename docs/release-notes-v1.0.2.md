@@ -1,6 +1,6 @@
 # CoreGuard v1.0.2 · Build 18
 
-Unreleased. The download links in the README still point to the published version.
+Published December 17, 2026. [Download CoreGuard v1.0.2 from GitHub](https://github.com/mlundev/coreguard/releases/tag/v1.0.2).
 
 ## Monitoring
 

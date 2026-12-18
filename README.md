@@ -6,9 +6,9 @@
 
 Native, free and open-source Bitcoin Core and Tor monitoring for macOS. Local, read-only monitoring without advertising, subscriptions or telemetry.
 
-[![macOS checks](https://github.com/mlundev/coreguard/actions/workflows/macos.yml/badge.svg?branch=main)](https://github.com/mlundev/coreguard/actions/workflows/macos.yml) · [MIT License](LICENSE) · [v1.0.1](https://github.com/mlundev/coreguard/releases/tag/v1.0.1) · macOS 14+ · Apple Silicon
+[![macOS checks](https://github.com/mlundev/coreguard/actions/workflows/macos.yml/badge.svg?branch=main)](https://github.com/mlundev/coreguard/actions/workflows/macos.yml) · [MIT License](LICENSE) · [v1.0.2](https://github.com/mlundev/coreguard/releases/tag/v1.0.2) · macOS 14+ · Apple Silicon
 
-[Download](https://github.com/mlundev/coreguard/releases/tag/v1.0.1) · [Website](https://mlundev.github.io/coreguard-website/) · [Getting started](https://mlundev.github.io/coreguard-website/getting-started.html) · [Support](https://mlundev.github.io/coreguard-website/support.html)
+[Download](https://github.com/mlundev/coreguard/releases/tag/v1.0.2) · [Website](https://mlundev.github.io/coreguard-website/) · [Getting started](https://mlundev.github.io/coreguard-website/getting-started.html) · [Support](https://mlundev.github.io/coreguard-website/support.html)
 
 <p align="center"><img src="https://mlundev.github.io/coreguard-website/assets/images/screenshots/01-dashboard.png" width="720" alt="CoreGuard dashboard showing Bitcoin Core node status"></p>
 
@@ -27,7 +27,7 @@ Apple Silicon (arm64), macOS 14 or later, and a compatible local Bitcoin Core no
 
 ## Download
 
-[CoreGuard 1.0.1 (Build 17)](https://github.com/mlundev/coreguard/releases/tag/v1.0.1) is available free of charge under the MIT License.
+[CoreGuard 1.0.2 (Build 18)](https://github.com/mlundev/coreguard/releases/tag/v1.0.2) is available free of charge under the MIT License.
 
 Download the arm64 ZIP, verify its SHA-256 checksum against SHA256SUMS.txt, extract it and move CoreGuard.app to Applications. The current release is ad hoc signed, not Apple-notarized; Gatekeeper may prevent it from opening. Do not disable system-wide security protections. Building from source is also supported.
 
@@ -47,7 +47,7 @@ Use **Settings → Node → Tor integration** to select a ControlPort cookie fil
 
 ## Build and test
 
-The [v1.0.2 development notes](docs/release-notes-v1.0.2.md) describe build 18. The reference toolchain is Xcode 27.3 with Apple Swift 6.4.4 and macOS SDK 27.3. The deployment target remains macOS 14.0 on Apple Silicon. Both build paths use Swift 6 language mode and complete concurrency checking.
+The [v1.0.2 release notes](docs/release-notes-v1.0.2.md) describe build 18. The reference toolchain is Xcode 27.3 with Apple Swift 6.4.4 and macOS SDK 27.3. The deployment target remains macOS 14.0 on Apple Silicon. Both build paths use Swift 6 language mode and complete concurrency checking.
 
 The `main` branch contains ongoing development and may include improvements not yet available in the published release. Building from source does not install or replace the running app unless explicitly requested.
 
